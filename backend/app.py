@@ -378,6 +378,10 @@ async def news(topic: str = "world", limit: int = 8) -> Dict[str, Any]:
     return {"topic": topic, "items": tool_news(topic, limit)}
 
 
+_TTS_CACHE: Dict[tuple, bytes] = {}
+_TTS_CACHE_MAX = 64
+
+
 @app.post("/api/tts")
 async def tts(body: TtsRequest) -> Response:
     """Natural bilingual TTS via edge-tts (Microsoft neural voices)."""
@@ -392,9 +396,14 @@ async def tts(body: TtsRequest) -> Response:
         )
 
     cleaned = re.sub(r"[*_`#>]+", "", body.text)[:3000]
-    # Slightly slower and a touch brighter — reads as warm rather than robotic.
-    rate = settings.voice.get("rate", "-6%")
-    pitch = settings.voice.get("pitch", "+2Hz")
+    # Slightly slower, natural pitch — reads as warm rather than robotic.
+    rate = settings.voice.get("rate", "-2%")
+    pitch = settings.voice.get("pitch", "+0Hz")
+
+    cache_key = (cleaned, voice, rate, pitch)
+    cached = _TTS_CACHE.get(cache_key)
+    if cached:
+        return Response(cached, media_type="audio/mpeg")
     try:
         audio = bytearray()
         communicate = edge_tts.Communicate(cleaned, voice, rate=rate, pitch=pitch)
@@ -406,6 +415,8 @@ async def tts(body: TtsRequest) -> Response:
 
     if not audio:
         return JSONResponse({"error": "tts produced no audio"}, status_code=502)
+    if len(_TTS_CACHE) < _TTS_CACHE_MAX:
+        _TTS_CACHE[cache_key] = bytes(audio)
     return Response(bytes(audio), media_type="audio/mpeg")
 
 
@@ -478,6 +489,43 @@ async def _startup() -> None:
     # model load (a few seconds on CUDA, much longer on CPU).
     if stt.available():
         threading.Thread(target=stt.warm_up, daemon=True).start()
+
+    async def _prewarm() -> None:
+        # Greeting audio for the wake phrase.
+        try:
+            import edge_tts
+
+            voice = settings.voice.get("voices", {}).get("en", "en-US-AvaMultilingualNeural")
+            phrase = settings.voice.get("reply_phrase", "Hello Ruhit.")
+            buf = bytearray()
+            comm = edge_tts.Communicate(
+                phrase, voice,
+                rate=settings.voice.get("rate", "-2%"),
+                pitch=settings.voice.get("pitch", "+0Hz"),
+            )
+            async for chunk in comm.stream():
+                if chunk["type"] == "audio":
+                    buf.extend(chunk["data"])
+            if buf:
+                _TTS_CACHE[(phrase, voice, settings.voice.get("rate", "-2%"),
+                            settings.voice.get("pitch", "+0Hz"))] = bytes(buf)
+                print("[ruhit2] greeting cached")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ruhit2] greeting prewarm skipped: {exc}")
+
+        # Open the TLS connection to the default model so the first user turn
+        # does not pay the handshake.
+        try:
+            entry = settings.tier("default").chain[0]
+            async for _ in stream_model(
+                entry, [{"role": "user", "content": "hi"}], timeout=30
+            ):
+                break
+            print("[ruhit2] model connection warmed")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ruhit2] model prewarm skipped: {exc}")
+
+    threading.Thread(target=lambda: asyncio.run(_prewarm()), daemon=True).start()
 
 
 # Serve the built UI from the backend when it exists, so the Electron window

@@ -19,7 +19,7 @@ from typing import Optional
 
 _model = None
 _lock = threading.Lock()
-_model_name = os.environ.get("WHISPER_MODEL", "large-v3")
+_model_name = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 
 # Bias the decoder toward the assistant's own name and both scripts; without
 # this, "Ruhit 2" is transcribed as "Rew it too" and the wake word never fires.
@@ -92,14 +92,14 @@ def _load():
             import ctranslate2
 
             if ctranslate2.get_cuda_device_count() > 0:
-                device, compute = "cuda", "float16"
+                device, compute = "cuda", "int8_float16"
         except Exception:
             pass
 
         # Try the requested size, then step down: a laptop GPU that cannot
         # hold large-v3 should still give usable Bengali rather than failing.
         candidates = [_model_name] + [
-            size for size in ("medium", "small", "base") if size != _model_name
+            size for size in ("large-v3", "medium", "small", "base") if size != _model_name
         ]
         last_error: Exception | None = None
         for size in candidates:
@@ -142,7 +142,7 @@ _DEFAULT_INDIC = os.environ.get("ASSISTANT_LANG", "bn")
 def _decide_language(model, audio) -> Optional[str]:
     """Pick the decoding language from Whisper's audio language probe."""
     try:
-        top, _prob, _all_probs = model.detect_language(audio=audio[: 16000 * 30])
+        top, _prob, _all_probs = model.detect_language(audio=audio[: 16000 * 3])
     except Exception:
         return None
 
@@ -170,9 +170,8 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
         language = _decide_language(model, audio) if audio is not None else None
 
     kwargs = {
-        "vad_filter": True,
-        "vad_parameters": {"min_silence_duration_ms": 300},
-        "beam_size": 2,
+        "vad_filter": False,  # the client already trims to speech; VAD here costs ~350 ms
+        "beam_size": 1,
         "initial_prompt": _INITIAL_PROMPT,
         "condition_on_previous_text": False,
         # Whisper loves to invent text on silence/noise; these thresholds make

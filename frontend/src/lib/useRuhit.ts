@@ -22,7 +22,7 @@ export type OrbState = 'idle' | 'thinking' | 'speaking' | 'listening'
 
 const SESSION_KEY = 'ruhit2-session'
 const VAD_THRESHOLD = 0.016 // RMS above which we consider it speech
-const SILENCE_MS = 600 // silence that ends an utterance
+const SILENCE_MS = 450 // silence that ends an utterance
 const WAKE_WINDOW_MS = 9000 // keep listening for a command after the wake word
 // One assistant, two names. Whisper reliably mis-hears "Ruhit" as রহিত /
 // রুইত / "ru hit", so those variants wake it too.
