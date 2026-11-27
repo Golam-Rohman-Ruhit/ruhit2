@@ -93,9 +93,13 @@ C:\Users\Asus\Desktop\Ruhit 2.bat
 :: or
 cd C:\Users\Asus\Desktop\deepseek\ruhit2\electron && npm start
 
-:: rebuild the installer
+:: packaged app (already built and verified working)
+"C:\Users\Asus\Desktop\deepseek\ruhit2\electron\release\win-unpacked\Ruhit 2.exe"
+
+:: the NSIS installer needs Windows Developer Mode (symlink privilege for the
+:: code-sign tool). The portable folder above is the supported build.
+:: To retry the installer: Settings > System > For developers > Developer Mode ON
 cd C:\Users\Asus\Desktop\deepseek\ruhit2\electron && npm run dist
-:: output: electron\release\Ruhit 2 Setup 1.0.0.exe
 
 :: reinstall dependencies from scratch
 C:\Users\Asus\Desktop\deepseek\ruhit2\install.bat
