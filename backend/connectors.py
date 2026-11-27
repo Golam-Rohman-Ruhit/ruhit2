@@ -24,6 +24,63 @@ MAIL_USER = os.environ.get("GMAIL_USER", "")
 MAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 WHATSAPP_BRIDGE = os.environ.get("WHATSAPP_BRIDGE", "http://127.0.0.1:8010")
 
+# IMAP/SMTP are raw TCP, so an HTTP proxy cannot carry them. On networks where
+# Gmail is only reachable through Clash, route them over SOCKS5 instead.
+_MAIL_PROXY = os.environ.get("MAIL_PROXY", "127.0.0.1:7897")
+
+
+def _proxy_parts() -> tuple[str, int] | None:
+    try:
+        host, port = _MAIL_PROXY.split(":")
+        return host, int(port)
+    except (ValueError, AttributeError):
+        return None
+
+
+def _socks_socket():
+    """Return a SOCKS5 socket factory, or None when PySocks is unavailable."""
+    parts = _proxy_parts()
+    if parts is None:
+        return None
+    try:
+        import socks
+    except ImportError:
+        return None
+    host, port = parts
+    sock = socks.socksocket()
+    sock.set_proxy(socks.SOCKS5, host, port)
+    sock.settimeout(25)
+    return sock
+
+
+class _ProxiedIMAP4_SSL(imaplib.IMAP4_SSL):
+    """IMAP4_SSL that opens its TCP connection through SOCKS5."""
+
+    def open(self, host: str = "", port: int = 993, timeout=None):  # type: ignore[override]
+        proxy_sock = _socks_socket()
+        if proxy_sock is None:
+            return super().open(host, port, timeout)
+
+        self.host = host or self.host
+        self.port = port or self.port
+        proxy_sock.connect((self.host, self.port))
+        self.sock = proxy_sock
+        self.sock = self._create_socket(timeout)  # TLS wrap
+        self.file = self.sock.makefile("rb")
+
+
+class _ProxiedSMTP_SSL(smtplib.SMTP_SSL):
+    """SMTP_SSL that opens its TCP connection through SOCKS5."""
+
+    def _get_socket(self, host, port, timeout):  # type: ignore[override]
+        proxy_sock = _socks_socket()
+        if proxy_sock is None:
+            return super()._get_socket(host, port, timeout)
+        if timeout is not None and not timeout:
+            raise ValueError("Non-blocking socket (timeout=0) is not supported")
+        proxy_sock.connect((host, port))
+        return self.context.wrap_socket(proxy_sock, server_hostname=host)
+
 
 def _decode(value: str | None) -> str:
     if not value:
@@ -51,7 +108,7 @@ def email_list(limit: int = 10, unread_only: bool = False) -> str:
     if not email_available():
         return "email not configured (set GMAIL_USER / GMAIL_APP_PASSWORD in .env)"
     try:
-        conn = imaplib.IMAP4_SSL(IMAP_HOST)
+        conn = _ProxiedIMAP4_SSL(IMAP_HOST)
         conn.login(MAIL_USER, MAIL_PASS)
         conn.select("INBOX", readonly=True)
         criteria = "(UNSEEN)" if unread_only else "ALL"
@@ -80,7 +137,7 @@ def email_read(index: int = 1) -> str:
     if not email_available():
         return "email not configured"
     try:
-        conn = imaplib.IMAP4_SSL(IMAP_HOST)
+        conn = _ProxiedIMAP4_SSL(IMAP_HOST)
         conn.login(MAIL_USER, MAIL_PASS)
         conn.select("INBOX", readonly=True)
         _, data = conn.search(None, "ALL")
@@ -120,7 +177,7 @@ def email_send(to: str, subject: str, body: str) -> str:
         msg["Subject"] = subject
         msg["From"] = MAIL_USER
         msg["To"] = to
-        with smtplib.SMTP_SSL(SMTP_HOST, 465, timeout=30) as server:
+        with _ProxiedSMTP_SSL(SMTP_HOST, 465, timeout=30) as server:
             server.login(MAIL_USER, MAIL_PASS)
             server.sendmail(MAIL_USER, [to], msg.as_string())
         return f"email sent to {to}"
