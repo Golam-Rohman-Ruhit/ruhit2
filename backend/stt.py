@@ -24,7 +24,12 @@ _model_name = os.environ.get("WHISPER_MODEL", "large-v3")
 # Bias the decoder toward the assistant's own name and both scripts; without
 # this, "Ruhit 2" is transcribed as "Rew it too" and the wake word never fires.
 _INITIAL_PROMPT = (
-    "Ruhit 2. Ruhit two. রুহিত ২. রুহিত দুই. "
+    # Wake phrase in both scripts, then the everyday command vocabulary, so the
+    # decoder prefers these words instead of near-misses ("দেখাও" -> "রাখাও").
+    "রুহিত ২. রুহিত দুই. Ruhit 2. Ruhit two. "
+    "ডেস্কটপ, ফাইল, ফোল্ডার, খোলো, বন্ধ করো, দেখাও, শোনো, বলো, লিখো, পড়ো, "
+    "সার্চ করো, গুগল, ব্রাউজার, ইমেইল, মেসেজ, হোয়াটসঅ্যাপ, আবহাওয়া, "
+    "আজকের খবর, সময় কত, মনে রাখো, কাজ করো, বাংলা, ইংরেজি. "
     "Bengali and English conversation with a desktop assistant."
 )
 
@@ -135,9 +140,36 @@ def warm_up() -> None:
         print(f"[stt] warm-up failed: {exc}")
 
 
+# Whisper routinely labels short Bengali clips as Hindi/Nepali/Marathi and then
+# emits Devanagari. Content is right, script is wrong — so any Indic guess is
+# resolved to the user's language (Bengali) before decoding.
+_INDIC = {"bn", "hi", "ur", "as", "or", "ne", "mr", "sa", "pa", "gu", "ta", "te", "kn", "ml", "si"}
+_DEFAULT_INDIC = os.environ.get("ASSISTANT_LANG", "bn")
+
+
+def _decide_language(model, path: str | Path) -> Optional[str]:
+    """Pick the decoding language from Whisper's audio language probe."""
+    try:
+        from faster_whisper.audio import decode_audio
+
+        audio = decode_audio(str(path), sampling_rate=16000)
+        top, _prob, _all_probs = model.detect_language(audio=audio[: 16000 * 30])
+    except Exception:
+        return None
+
+    if top in _INDIC:
+        return _DEFAULT_INDIC if _DEFAULT_INDIC in _INDIC else "bn"
+    if top == "en":
+        return "en"
+    return top or None
+
+
 def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
     """Transcribe an audio file, auto-detecting English vs Bengali."""
     model = _load()
+
+    if language not in ("en", "bn"):
+        language = _decide_language(model, path)
 
     kwargs = {
         "vad_filter": True,
@@ -145,16 +177,18 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
         "initial_prompt": _INITIAL_PROMPT,
         "condition_on_previous_text": False,
     }
-    if language in ("en", "bn"):
+    if language:
         kwargs["language"] = language
 
     segments, info = model.transcribe(str(path), **kwargs)
     text = "".join(segment.text for segment in segments).strip()
     detected = info.language
 
-    # Whisper often guesses a neighbouring language for short Bengali clips;
-    # the script itself is decisive, so trust the characters over the label.
+    # The script itself is decisive: Bengali or Devanagari output both mean the
+    # user spoke Bengali on this install.
     if any("ঀ" <= ch <= "৿" for ch in text):
+        detected = "bn"
+    elif any("ऀ" <= ch <= "ॿ" for ch in text) and _DEFAULT_INDIC == "bn":
         detected = "bn"
 
     return {

@@ -67,6 +67,7 @@ export function useRuhit() {
   const speechChain = useRef<Promise<void>>(Promise.resolve())
   const speechBuf = useRef('')
   const speakChunk = useRef<(text: string) => void>(() => {})
+  const ttsPlaying = useRef(false)
 
   // microphone / VAD
   const stream = useRef<MediaStream | null>(null)
@@ -201,10 +202,12 @@ export function useRuhit() {
       const src = audioCtx.current.createBufferSource()
       src.buffer = audio
       src.connect(analyser.current)
+      ttsPlaying.current = true
       setState('speaking')
       await new Promise<void>((resolve) => {
         src.onended = () => {
           setLevel(0)
+          ttsPlaying.current = false
           resolve()
         }
         src.start()
@@ -213,7 +216,11 @@ export function useRuhit() {
     } catch {
       const utter = new SpeechSynthesisUtterance(text)
       utter.lang = lang === 'bn' ? 'bn-BD' : 'en-US'
-      utter.onend = () => setState('idle')
+      ttsPlaying.current = true
+      utter.onend = () => {
+        ttsPlaying.current = false
+        setState('idle')
+      }
       speechSynthesis.speak(utter)
     }
   }, [])
@@ -327,6 +334,15 @@ export function useRuhit() {
       const buffer = new Uint8Array(micAnalyser.frequencyBinCount)
       vadTimer.current = window.setInterval(() => {
         if (!listeningRef.current) return
+        // Never transcribe our own speech — otherwise the reply is captured
+        // as a new command and the assistant talks to itself in a loop.
+        if (ttsPlaying.current) {
+          if (speaking.current) {
+            speaking.current = false
+            if (rec.state === 'recording') rec.stop()
+          }
+          return
+        }
         micAnalyser.getByteTimeDomainData(buffer)
         let sum = 0
         for (let i = 0; i < buffer.length; i++) {
