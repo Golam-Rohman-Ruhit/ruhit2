@@ -106,3 +106,70 @@ C:\Users\Asus\Desktop\deepseek\ruhit2\install.bat
 ```
 
 Every change is committed and pushed to GitHub.
+
+---
+
+# Round 2 — 2026-11-27, later
+
+## Why it went silent (root cause, fixed)
+
+Two faults, both now closed:
+
+1. **Gemini stalls on this network.** Measured 7 s, 43 s, and one full timeout
+   for the same request through Clash. The app had no deadline, so the user
+   waited forever. Providers now have a **first-token budget** (cloud 8 s,
+   Ollama 90 s, Claude Code 300 s) and fall through the chain the moment it is
+   missed. A failure also cools that provider for 60–300 s.
+2. **The shared HTTP client corrupted concurrent streams** — `aclose():
+   asynchronous generator is already running` — which killed turns outright.
+   Reverted to one client per request.
+
+A third failure was found in your screenshot: *"all models failed: ollama is
+cooling down"*. Ollama was being killed by the 7 s cloud deadline while loading a
+7 GB model, then cooled down. Fixed by the per-provider budgets plus pre-warming
+the local model at startup.
+
+## Which brain actually works (measured)
+
+| Model | Bengali quality | Latency here | Verdict |
+|---|---|---|---|
+| NVIDIA Nemotron 3.5 | serviceable, occasional English leak | **2.4–3.2 s** | **primary** |
+| Gemini 3.1 Flash Lite | best Bengali | 7 s → 43 s → timeouts | fallback #2 only |
+| GLM 4.7 Flash | good | HTTP 429 (overloaded) | fallback #3 |
+| Ollama llama3.2 | weak Bengali | local, needs load time | offline last resort |
+
+You said not to lean on Gemini if it causes problems, so **NVIDIA is now the
+default brain** and Gemini sits behind it.
+
+## Bengali input
+
+- On-screen **Bengali keyboard** (বাং chip) — full Bangla layout, no system
+  keyboard needed.
+- Whisper `large-v3` returns to being the multilingual model (turbo was too weak).
+- **BanglaSpeech2Text / BanglaASR repos cloned**; the Bengali-fine-tuned model
+  (`anuragshas/whisper-large-v2-bn`, WER ≈ 11 % vs ≈ 50 % for multilingual
+  Whisper) is being converted to CTranslate2 and will be picked up automatically
+  when `models/whisper-large-v2-bn/` exists.
+
+## Knowledge Galaxy (new project)
+
+`C:\Users\Asus\Desktop\deepseek\galaxy` — **http://127.0.0.1:4700**
+
+Built exactly to the brief: stdlib `build.py` → `viewer/graph-data.js`
+(34 notes, 52 links from your Obsidian vault), cinematic 3d-force-graph with
+starfield and idle drift, click-to-fly with neighbour highlighting and excerpt
+panel, stdlib `server.py` that serves only `viewer/`, `POST /chat` with a witty
+butler (key in `config.json`, never reachable from the browser), voice both ways,
+boot greeting with the real count, cluster lighting for 4+ sources, and
+`/remember` that writes a real note into `captures/` and grows the graph live.
+
+Pushed to **github.com/Golam-Rohman-Ruhit/knowledge-galaxy**.
+
+## Repos cloned for reference
+
+`C:\Users\Asus\Desktop\deepseek\repos\` — VoiceStudio, BanglaSpeech2Text,
+BangalASR, Mark-LVII, sukeesh/Jarvis.
+
+VoiceStudio is a full local voice-cloning studio (multi-GB models + GPU); it is
+not something to bolt onto a live assistant today, but its pipeline is noted for
+future voice work. The practical Bengali TTS stays Edge neural (`bn-BD-Nabanita`).
