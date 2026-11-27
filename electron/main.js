@@ -30,6 +30,7 @@ let mainWindow = null
 let tray = null
 let backend = null
 let quitting = false
+let backendRestarts = 0
 let listening = true
 
 // ---------------------------------------------------------------------------
@@ -52,9 +53,24 @@ function startBackend() {
     WHATSAPP_BRIDGE: `http://127.0.0.1:${WHATSAPP_PORT}`,
     PYTHONUNBUFFERED: '1',
   }
+  const backendDir = path.join(ROOT, 'backend')
+  if (!fs.existsSync(path.join(backendDir, 'app.py'))) {
+    dialog.showErrorBox(
+      'Ruhit 2',
+      `Backend not found at:
+${backendDir}
+
+Set RUHIT2_ROOT or run install.bat.`,
+    )
+    return
+  }
   backend = spawn(
     pythonExe(),
-    ['-m', 'uvicorn', 'app:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000'],
+    [
+      '-m', 'uvicorn', 'app:app',
+      '--app-dir', backendDir,
+      '--host', '127.0.0.1', '--port', '8000',
+    ],
     { cwd: ROOT, env, windowsHide: true },
   )
 
@@ -62,11 +78,26 @@ function startBackend() {
   backend.stderr?.on('data', (d) => process.stderr.write(`[backend] ${d}`))
   backend.on('exit', (code) => {
     backend = null
-    if (!quitting) {
-      // Unexpected exit — surface it rather than dying silently.
-      mainWindow?.webContents.send('backend-down', { code })
+    if (quitting) return
+    // An always-on assistant must recover by itself. Restart with backoff and
+    // cap the attempts so a genuinely broken install does not spin forever.
+    backendRestarts += 1
+    mainWindow?.webContents.send('backend-down', { code, attempt: backendRestarts })
+    if (backendRestarts <= 5) {
+      const delay = Math.min(30000, 1500 * backendRestarts)
+      console.warn(`[backend] exited (${code}); restarting in ${delay}ms`)
+      setTimeout(() => {
+        if (!quitting && !backend) {
+          startBackend()
+          waitForBackend().then(() => mainWindow?.reload()).catch(() => {})
+        }
+      }, delay)
     }
   })
+}
+
+function markHealthy() {
+  backendRestarts = 0
 }
 
 function stopBackend() {
@@ -237,6 +268,7 @@ if (!gotLock) {
     startBackend()
     try {
       await waitForBackend()
+      markHealthy()
     } catch {
       dialog.showErrorBox('Ruhit 2', 'Backend failed to start. Run install.bat, then try again.')
     }
