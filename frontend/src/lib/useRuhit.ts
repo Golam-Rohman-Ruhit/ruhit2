@@ -69,6 +69,7 @@ export function useRuhit() {
   const speechBuf = useRef('')
   const speakChunk = useRef<(text: string) => void>(() => {})
   const ttsPlaying = useRef(false)
+  const currentAudio = useRef<HTMLAudioElement | null>(null)
 
   // microphone / VAD
   const stream = useRef<MediaStream | null>(null)
@@ -185,45 +186,47 @@ export function useRuhit() {
   // ---- TTS ---------------------------------------------------------------
   const speak = useCallback(async (text: string) => {
     const lang = /[ঀ-৿]/.test(text) ? 'bn' : 'en'
-    try {
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, lang }),
-      })
-      if (!res.ok) throw new Error('tts failed')
-      const blob = await res.blob()
-      if (!audioCtx.current) audioCtx.current = new AudioContext()
-      if (!analyser.current) {
-        analyser.current = audioCtx.current.createAnalyser()
-        analyser.current.fftSize = 256
-        analyser.current.connect(audioCtx.current.destination)
-      }
-      const audio = await audioCtx.current.decodeAudioData(await blob.arrayBuffer())
-      const src = audioCtx.current.createBufferSource()
-      src.buffer = audio
-      src.connect(analyser.current)
-      ttsPlaying.current = true
-      setState('speaking')
-      await new Promise<void>((resolve) => {
-        src.onended = () => {
-          setLevel(0)
-          ttsPlaying.current = false
-          resolve()
-        }
-        src.start()
-      })
-      setState(listeningRef.current ? 'listening' : 'idle')
-    } catch {
-      const utter = new SpeechSynthesisUtterance(text)
-      utter.lang = lang === 'bn' ? 'bn-BD' : 'en-US'
-      ttsPlaying.current = true
-      utter.onend = () => {
-        ttsPlaying.current = false
-        setState('idle')
-      }
-      speechSynthesis.speak(utter)
+    const clean = text.replace(/[*_`#>]+/g, '').slice(0, 800)
+    if (!clean.trim()) return
+
+    if (!audioCtx.current) audioCtx.current = new AudioContext()
+    if (!analyser.current) {
+      analyser.current = audioCtx.current.createAnalyser()
+      analyser.current.fftSize = 256
+      analyser.current.connect(audioCtx.current.destination)
     }
+
+    // Streaming playback: the <audio> element starts on the first chunk, so the
+    // voice begins ~0.3-0.5 s after the first sentence instead of after the
+    // whole file has been synthesised and downloaded.
+    const url = `/api/tts/stream?lang=${lang}&text=${encodeURIComponent(clean)}`
+    const el = new Audio()
+    el.src = url
+    el.preload = 'auto'
+    currentAudio.current = el
+
+    try {
+      const source = audioCtx.current.createMediaElementSource(el)
+      source.connect(analyser.current)
+    } catch {
+      /* element already attached — play without the analyser */
+    }
+
+    ttsPlaying.current = true
+    setState('speaking')
+
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        ttsPlaying.current = false
+        currentAudio.current = null
+        resolve()
+      }
+      el.onended = finish
+      el.onerror = finish
+      el.play().catch(finish)
+    })
+    setLevel(0)
+    setState(listeningRef.current ? 'listening' : 'idle')
   }, [])
   speakRef.current = speak
 
@@ -362,6 +365,11 @@ export function useRuhit() {
 
         if (rms > VAD_THRESHOLD) {
           silence.current = 0
+          // Barge-in: if the user starts talking while we speak, stop talking.
+          if (ttsPlaying.current && currentAudio.current) {
+            try { currentAudio.current.pause() } catch { /* ignore */ }
+            ttsPlaying.current = false
+          }
           if (!speaking.current) {
             speaking.current = true
             chunks.current = []

@@ -17,8 +17,10 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import health as health_mod
 import memory
 import scheduler
+import skills as skills_mod
 import stt
 import yaml
 from config import ROOT as ROOT_DIR, settings
@@ -246,6 +248,7 @@ class TtsRequest(BaseModel):
 async def health() -> Dict[str, Any]:
     return {
         "status": "ok",
+        "providers_down": health_mod.snapshot(),
         "tiers": {name: settings.tier(name).label for name in settings.tiers},
         "shell": settings.allow_shell,
         "file_write": settings.allow_file_write,
@@ -382,6 +385,54 @@ _TTS_CACHE: Dict[tuple, bytes] = {}
 _TTS_CACHE_MAX = 64
 
 
+@app.get("/api/tts/stream")
+async def tts_stream(text: str, lang: str = "en") -> Response:
+    """Stream TTS audio as it is synthesised (chunked), for instant playback.
+
+    A GET endpoint so an <audio> element can consume it directly — the browser
+    starts playing on the first chunk instead of waiting for the whole file.
+    """
+    try:
+        import edge_tts
+    except ImportError:
+        return JSONResponse({"error": "edge-tts not installed"}, status_code=503)
+
+    voices = settings.voice.get("voices", {})
+    voice = voices.get(lang, voices.get("en", "en-US-AvaMultilingualNeural"))
+    rate = settings.voice.get("rate", "-2%")
+    pitch = settings.voice.get("pitch", "+0Hz")
+
+    cleaned = re.sub(r"[*_`#>]+", "", text)[:800]
+    if not cleaned.strip():
+        return JSONResponse({"error": "empty text"}, status_code=400)
+
+    cache_key = (cleaned, voice, rate, pitch)
+    cached = _TTS_CACHE.get(cache_key)
+    if cached:
+        return Response(cached, media_type="audio/mpeg")
+
+    from fastapi.responses import StreamingResponse
+
+    async def generate():
+        buf = bytearray()
+        try:
+            communicate = edge_tts.Communicate(cleaned, voice, rate=rate, pitch=pitch)
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    buf.extend(chunk["data"])
+                    yield chunk["data"]
+        except Exception as exc:  # noqa: BLE001
+            print(f"[tts] stream failed: {exc}")
+        if buf and len(_TTS_CACHE) < _TTS_CACHE_MAX:
+            _TTS_CACHE[cache_key] = bytes(buf)
+
+    return StreamingResponse(
+        generate(),
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.post("/api/tts")
 async def tts(body: TtsRequest) -> Response:
     """Natural bilingual TTS via edge-tts (Microsoft neural voices)."""
@@ -484,6 +535,29 @@ async def _startup() -> None:
     _scheduler_loop = scheduler.SchedulerLoop(runner)
     _scheduler_loop.start()
     print("[ruhit2] built-in scheduler started")
+
+    # Self-improvement: periodically distil the conversation into durable
+    # facts, so each session starts better informed than the last.
+    def _reflect_loop() -> None:
+        import time as _time
+
+        while True:
+            _time.sleep(1200)  # every 20 minutes
+            try:
+                seen = int(memory.meta_get("reflect_cursor", "0") or 0)
+                total = memory.message_count()
+                if total - seen < 8:
+                    continue
+                from tools import tool_reflect
+
+                result = tool_reflect()
+                memory.meta_set("reflect_cursor", str(total))
+                print(f"[reflect] {result} (cursor={total})")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[reflect] skipped: {exc}")
+
+    threading.Thread(target=_reflect_loop, daemon=True, name="ruhit2-reflect").start()
+    print("[ruhit2] reflection loop started")
 
     # Pre-load Whisper so the first spoken sentence is not delayed by the
     # model load (a few seconds on CUDA, much longer on CPU).

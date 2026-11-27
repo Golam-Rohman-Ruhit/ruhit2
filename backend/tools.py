@@ -153,6 +153,21 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         "description": "Extract text from a PDF file.",
         "args": {"path": "string", "pages": "string like '1-5' (optional)"},
     },
+    {
+        "name": "use_skill",
+        "description": "Load a skill's full instructions before doing that kind of task.",
+        "args": {"name": "string"},
+    },
+    {
+        "name": "create_skill",
+        "description": "Save a new reusable skill after solving a repeatable task.",
+        "args": {"name": "string", "description": "string", "instructions": "string"},
+    },
+    {
+        "name": "reflect",
+        "description": "Summarise this session into durable memories about the user.",
+        "args": {},
+    },
 ]
 
 FEEDS = {
@@ -421,6 +436,60 @@ def tool_read_pdf(path: str, pages: str = "") -> str:
         return f"pdf read failed: {exc}"
 
 
+def tool_reflect() -> str:
+    """Persist a compact summary of the conversation as durable facts."""
+    import memory
+
+    rows = memory.history("default", limit=40)
+    if not rows:
+        return "nothing to reflect on yet"
+    transcript = "\n".join(f"{r['role']}: {r['content']}" for r in rows)[-4000:]
+    facts = _distil_facts(transcript)
+    for fact in facts:
+        memory.store_fact(fact)
+    return f"remembered {len(facts)} facts" if facts else "nothing durable found"
+
+
+def _distil_facts(transcript: str) -> "list[str]":
+    """Ask the configured model for durable facts; never raise."""
+    import asyncio
+    import re as _re
+
+    from config import ModelEntry as _Entry
+    from providers import stream_model
+
+    prompt = (
+        "Extract only durable facts about the user (preferences, projects, "
+        "people, recurring tasks). One per line, max 8, no commentary. "
+        "If nothing is durable, output nothing.\n\n" + transcript
+    )
+
+    async def run() -> str:
+        text = ""
+        entry = _Entry("gemini", "gemini-3.1-flash-lite")
+        try:
+            async for token in stream_model(
+                entry, [{"role": "user", "content": prompt}], timeout=45
+            ):
+                text += token
+                if len(text) > 1200:
+                    break
+        except Exception:
+            return ""
+        return text
+
+    try:
+        out = asyncio.run(run())
+    except Exception:
+        return ""
+    facts = []
+    for line in out.splitlines():
+        line = _re.sub(r"^[-*\d.\s]+", "", line).strip()
+        if 8 < len(line) < 200:
+            facts.append(line)
+    return facts[:8]
+
+
 def run_tool(name: str, args: Dict[str, Any]) -> str:
     """Dispatch a tool call by name; never raises."""
     try:
@@ -489,6 +558,20 @@ def run_tool(name: str, args: Dict[str, Any]) -> str:
             return tool_window_focus(args.get("title", ""))
         if name == "read_pdf":
             return tool_read_pdf(args.get("path", ""), args.get("pages", ""))
+        if name == "use_skill":
+            import skills
+
+            return skills.get_skill(args.get("name", ""))
+        if name == "create_skill":
+            import skills
+
+            return skills.create_skill(
+                args.get("name", "skill"),
+                args.get("description", ""),
+                args.get("instructions", ""),
+            )
+        if name == "reflect":
+            return tool_reflect()
         if name == "list_schedules":
             import scheduler
 

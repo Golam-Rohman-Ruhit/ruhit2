@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 
 import httpx
 
+import health
 from config import ModelEntry, settings
 
 Message = Dict[str, str]
@@ -225,6 +226,26 @@ async def stream_model(
 ) -> AsyncIterator[str]:
     """Stream tokens from one model. Raises ProviderError to trigger fallback."""
     timeout = timeout or settings.request_timeout
+    provider = entry.provider
+
+    if not health.is_available(provider):
+        raise ProviderError(f"{provider} is cooling down after a failure")
+
+    try:
+        async for token in _stream_model_inner(entry, messages, timeout):
+            yield token
+    except ProviderError as exc:
+        health.mark_failed(provider, str(exc))
+        raise
+    else:
+        health.mark_ok(provider)
+
+
+async def _stream_model_inner(
+    entry: ModelEntry,
+    messages: Sequence[Message],
+    timeout: float,
+) -> AsyncIterator[str]:
     provider = entry.provider
 
     if provider == "gemini":

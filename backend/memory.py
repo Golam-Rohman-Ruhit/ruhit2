@@ -37,6 +37,11 @@ def _db() -> sqlite3.Connection:
             );
             CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts
             USING fts5(text, content='facts', content_rowid='id');
+
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
         _conn.commit()
@@ -117,3 +122,28 @@ def recent_facts(limit: int = 10) -> List[str]:
         "SELECT text FROM facts ORDER BY id DESC LIMIT ?", (limit,)
     ).fetchall()
     return [r["text"] for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Key/value bookkeeping (reflection cursor, feature flags)
+# ---------------------------------------------------------------------------
+
+
+def meta_get(key: str, default: str = "") -> str:
+    row = _db().execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def meta_set(key: str, value: str) -> None:
+    db = _db()
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+    db.commit()
+
+
+def message_count() -> int:
+    row = _db().execute("SELECT COUNT(*) AS n FROM messages").fetchone()
+    return int(row["n"]) if row else 0

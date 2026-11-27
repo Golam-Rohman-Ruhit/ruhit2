@@ -14,8 +14,12 @@ Nothing runs in a browser tab. There is no Chrome/Edge requirement.
 | **Always awake** | Starts at Windows login, lives in the system tray, keeps listening while hidden |
 | **Speaks** | Neural TTS — warm English voice (`en-US-AvaMultilingualNeural`), natural Bengali (`bn-IN-TanishaaNeural`) |
 | **Hears** | Local Whisper STT on your RTX 3060 (English + Bengali, auto-detected) |
-| **Acts** | shell / PowerShell, open apps, read & write files, web search, fetch pages, news, Gmail, WhatsApp, scheduled tasks |
+| **Acts** | 28 tools: shell / PowerShell, apps, files, Python, screenshots, clipboard, windows, PDF, web, news, Gmail, WhatsApp, scheduler |
+| **Expertise** | skills library (`skills/*/SKILL.md`) loaded on demand — coding, Bengali writing, research, sysadmin, news, self-improve |
+| **Remembers** | conversation history + FTS5 facts + a reflection loop that distils durable facts every 20 min |
 | **Codes** | Escalates coding tasks to Claude Code on this machine |
+
+Full design notes and measured latency: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Model routing
 
@@ -102,6 +106,30 @@ Built into this app — there is no separate scheduler process.
 *“every morning at 9 fetch the news and summarise it”* (it calls
 `schedule_task`).
 
+## Skills
+
+Each skill is a folder with a `SKILL.md` (front matter + instructions). The
+assistant sees a one-line menu and calls `use_skill` when a task matches, so
+deep expertise costs nothing until it is needed.
+
+```bat
+skills\coding\SKILL.md          skillsengali-writing\SKILL.md
+skillsesearch\SKILL.md        skills\system-admin\SKILL.md
+skills
+ews-digest\SKILL.md     skills\self-improve\SKILL.md
+```
+
+Ask it to "turn this into a skill" after any repeatable job — it writes a new
+SKILL.md itself via `create_skill`.
+
+## Self-improvement
+
+- **Reflection**: every 20 minutes the backend distils durable facts from the
+  conversation into memory (and `reflect` does it on demand).
+- **Skill synthesis**: repeatable workflows become skills.
+- **Provider health**: a failing key is skipped for 5 minutes, so a depleted
+  API balance degrades to the next model instead of hanging every turn.
+
 ## Layout
 
 ```
@@ -122,8 +150,13 @@ ruhit2/
 │  ├─ connectors.py     Gmail IMAP/SMTP + WhatsApp bridge client
 │  └─ memory.py         SQLite history + facts
 ├─ frontend/            Vite + React + React Three Fiber orb UI
-├─ routing.yaml         model chain, wake words, voices
+├─ backend/
+│  ├─ health.py         provider cooldown tracking
+│  └─ skills.py         SKILL.md loader / writer
+├─ skills/              6 expert skills (SKILL.md each)
+├─ routing.yaml         model chain, wake words, voices, classifier
 ├─ connectors.yaml      25 data sources and their status
+├─ ARCHITECTURE.md      design notes, latency table, sources
 └─ .env / .env.example  keys
 ```
 

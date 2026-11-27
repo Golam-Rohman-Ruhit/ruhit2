@@ -77,6 +77,8 @@ classifier:
     - "write code"
     - "write a script"
     - "script"
+    - "snippet"
+    - "write a function"
     - "code"
     - "bug"
     - "refactor"
