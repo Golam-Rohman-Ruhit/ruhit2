@@ -505,3 +505,29 @@ body::after {
   to { opacity: 1; transform: none; }
 }
 .bubble { backdrop-filter: blur(3px); }
+
+/* ---- Bengali on-screen keyboard ---- */
+.bnk {
+  margin: 0 16px 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(12, 10, 8, 0.96);
+  border: 1px solid rgba(255, 138, 43, 0.28);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
+}
+.bnk-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 11px; letter-spacing: 0.22em; color: var(--amber-soft);
+  margin-bottom: 8px;
+}
+.bnk-close { background: none; border: 0; color: var(--dim); font-size: 18px; cursor: pointer; }
+.bnk-row { display: flex; gap: 4px; margin-bottom: 4px; }
+.bnk-key {
+  flex: 1; min-width: 0; padding: 7px 0; border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text); font-size: 15px; cursor: pointer;
+  font-family: "Nirmala UI", "Vrinda", var(--font);
+}
+.bnk-key:hover { background: rgba(255, 138, 43, 0.2); border-color: rgba(255,138,43,.5); }
+.bnk-key.wide { flex: 2.2; font-size: 11px; letter-spacing: .1em; }

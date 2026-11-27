@@ -7,6 +7,10 @@ import subprocess
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Dict, List
 
+import asyncio
+import contextlib
+import os
+
 import httpx
 
 import health
@@ -58,8 +62,8 @@ async def _stream_openai_sse(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    client = _client(url, timeout)
-    async with client.stream(
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream(
         "POST",
         f"{url}/chat/completions",
         json=_openai_payload(model, messages, True),
@@ -93,8 +97,8 @@ async def _stream_ollama(
     *,
     timeout: float,
 ) -> AsyncIterator[str]:
-    client = _client("ollama", timeout)
-    async with client.stream(
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream(
         "POST",
         f"{settings.ollama_url}/api/chat",
         json={"model": model, "messages": list(messages), "stream": True,
@@ -152,8 +156,8 @@ async def _stream_gemini(
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:streamGenerateContent?alt=sse&key={settings.gemini_key}"
     )
-    client = _client("gemini", timeout)
-    async with client.stream("POST", url, json=payload) as resp:
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream("POST", url, json=payload) as resp:
             if resp.status_code >= 400:
                 body = (await resp.aread()).decode("utf-8", "ignore")[:300]
                 raise ProviderError(f"gemini HTTP {resp.status_code}: {body}")
@@ -231,8 +235,33 @@ async def stream_model(
     if not health.is_available(provider):
         raise ProviderError(f"{provider} is cooling down after a failure")
 
+    # First-token deadline: a provider that has not started speaking within a
+    # few seconds is treated as failed, so the chain falls through instead of
+    # leaving the user in silence (Gemini through the proxy sometimes takes
+    # 40 s+ even when it eventually succeeds).
+    deadline = float(os.environ.get("FIRST_TOKEN_TIMEOUT", "7"))
+
+    inner = _stream_model_inner(entry, messages, timeout)
     try:
-        async for token in _stream_model_inner(entry, messages, timeout):
+        first = await asyncio.wait_for(inner.__anext__(), timeout=deadline)
+    except StopAsyncIteration:
+        health.mark_ok(provider)
+        return
+    except asyncio.TimeoutError:
+        with contextlib.suppress(Exception):
+            await inner.aclose()
+        health.mark_failed(provider, f"no token within {deadline:.0f}s")
+        raise ProviderError(f"{provider} did not answer within {deadline:.0f}s")
+    except ProviderError as exc:
+        health.mark_failed(provider, str(exc))
+        raise
+    except Exception as exc:  # noqa: BLE001
+        health.mark_failed(provider, str(exc))
+        raise ProviderError(f"{provider} failed: {exc}") from exc
+
+    yield first
+    try:
+        async for token in inner:
             yield token
     except ProviderError as exc:
         health.mark_failed(provider, str(exc))

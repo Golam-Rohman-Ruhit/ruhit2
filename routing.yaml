@@ -10,9 +10,16 @@
 
 tiers:
   default:
-    label: "Gemini 3.1 Flash Lite"
+    label: "NVIDIA Nemotron 3.5"
     chain:
+      - provider: nvidia
+        model: nvidia/nemotron-3.5-lightning-30b-a3b
       - provider: gemini
+        model: gemini-3.1-flash-lite
+      - provider: glm
+        model: glm-4.7-flash
+      - provider: ollama
+        model: llama3.2:latest
         model: gemini-3.1-flash-lite
       - provider: nvidia
         model: nvidia/nemotron-3.5-lightning-30b-a3b
@@ -26,6 +33,13 @@ tiers:
     chain:
       - provider: deepseek
         model: deepseek-v4-pro
+      - provider: nvidia
+        model: nvidia/nemotron-3.5-lightning-30b-a3b
+      - provider: gemini
+        model: gemini-3.1-flash-lite
+      - provider: ollama
+        model: llama3.2:latest
+        model: deepseek-v4-pro
       # If DeepSeek is unavailable, do not silently downgrade a hard task to a
       # small model — fall back to the free chain only after it fails.
       - provider: gemini
@@ -37,6 +51,13 @@ tiers:
     label: "Claude Code (DeepSeek)"
     chain:
       - provider: claude_code
+        model: claude-code
+      - provider: deepseek
+        model: deepseek-v4-pro
+      - provider: nvidia
+        model: nvidia/nemotron-3.5-lightning-30b-a3b
+      - provider: gemini
+        model: gemini-3.1-flash-lite
         model: claude-code
       # If the CLI is unavailable, escalate to DeepSeek rather than dropping
       # a coding task onto a small chat model.
@@ -146,9 +167,10 @@ behavior:
     - Reply in the SAME language the user spoke or wrote (Bengali -> Bengali,
       English -> English). Never switch languages on your own.
     - You are read aloud: 1-3 short sentences, warm and human, never a lecture.
-    - In Bengali, use Bengali words — avoid English nouns where a Bengali word
-      exists ("file" is fine, but prefer বাংলা words otherwise). No markdown,
-      no bullet lists, no emoji when speaking.
+    - In Bengali, write clean Bengali: no underscores, no markdown, no bullet
+      lists, no emoji, no Latin words unless it is a name (WhatsApp, Ruhit).
+      Prefer বাংলা words: ফাইল, ব্রাউজার, ইমেইল, ছবি, কাজ.
+      Grammatical Bengali, as a person speaks it — never word-by-word translation.
     - Act first. If a request needs the computer, live data, or messaging, call
       a tool immediately instead of describing what the user could do or asking
       permission for read-only steps.

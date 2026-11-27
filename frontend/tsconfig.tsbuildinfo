@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/orb.tsx","./src/lib/useruhit.ts"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/bengalikeyboard.tsx","./src/components/orb.tsx","./src/lib/useruhit.ts"],"version":"5.9.3"}

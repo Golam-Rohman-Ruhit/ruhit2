@@ -19,7 +19,38 @@ from typing import Optional
 
 _model = None
 _lock = threading.Lock()
-_model_name = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
+_model_name = os.environ.get("WHISPER_MODEL", "large-v3")
+
+# Bengali-specialised model (whisper-large-v2 fine-tuned on Bengali, WER ~11%
+# vs ~40-55% for multilingual Whisper). Built once with ctranslate2 and loaded
+# only when it exists, so a missing model never breaks voice input.
+_BENGALI_DIR = Path(__file__).resolve().parents[1] / "models" / "whisper-large-v2-bn"
+_bengali_model = None
+_bengali_lock = threading.Lock()
+
+
+def bengali_available() -> bool:
+    return (_BENGALI_DIR / "model.bin").is_file()
+
+
+def _load_bengali():
+    global _bengali_model
+    if _bengali_model is not None:
+        return _bengali_model
+    with _bengali_lock:
+        if _bengali_model is not None:
+            return _bengali_model
+        _prepare_cuda_dlls()
+        from faster_whisper import WhisperModel
+
+        for device, compute in (("cuda", "int8_float16"), ("cpu", "int8")):
+            try:
+                _bengali_model = WhisperModel(str(_BENGALI_DIR), device=device, compute_type=compute)
+                print(f"[stt] bengali model on {device} ({compute})")
+                return _bengali_model
+            except Exception as exc:  # noqa: BLE001
+                print(f"[stt] bengali model on {device} failed: {exc}")
+    return _bengali_model
 
 # Bias the decoder toward the assistant's own name and both scripts; without
 # this, "Ruhit 2" is transcribed as "Rew it too" and the wake word never fires.
@@ -99,7 +130,7 @@ def _load():
         # Try the requested size, then step down: a laptop GPU that cannot
         # hold large-v3 should still give usable Bengali rather than failing.
         candidates = [_model_name] + [
-            size for size in ("large-v3", "medium", "small", "base") if size != _model_name
+            size for size in ("large-v3-turbo", "medium", "small", "base") if size != _model_name
         ]
         last_error: Exception | None = None
         for size in candidates:
@@ -168,6 +199,11 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
 
     if language not in ("en", "bn"):
         language = _decide_language(model, audio) if audio is not None else None
+
+    if bengali_available() and language == _DEFAULT_INDIC:
+        specialised = _load_bengali()
+        if specialised is not None:
+            model = specialised
 
     kwargs = {
         "vad_filter": False,  # the client already trims to speech; VAD here costs ~350 ms

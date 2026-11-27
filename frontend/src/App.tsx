@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Orb, type OrbState } from './components/Orb'
 import { useRuhit } from './lib/useRuhit'
+import { BengaliKeyboard } from './components/BengaliKeyboard'
 
 function ModelBadge({ model, tier }: { model?: string; tier?: string }) {
   if (!model && !tier) return null
@@ -50,6 +51,8 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [waOpen, setWaOpen] = useState(false)
   const [booting, setBooting] = useState(true)
+  const [bnKeys, setBnKeys] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
   const [clock, setClock] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
 
@@ -158,6 +161,7 @@ export default function App() {
           <div className="controls">
             <button className={`chip ${wakeEnabled ? 'on' : ''}`} onClick={toggleWake}>wake</button>
             <button className={`chip ${voiceReplies ? 'on' : ''}`} onClick={() => setVoiceReplies(!voiceReplies)}>voice</button>
+            <button className={`chip ${bnKeys ? 'on' : ''}`} onClick={() => setBnKeys(!bnKeys)} title="Bengali keyboard">বাং</button>
             <button className={`chip ${whatsappStatus === 'connected' ? 'on' : ''}`} onClick={() => setWaOpen(true)}>wa</button>
           </div>
         </header>
@@ -188,11 +192,23 @@ export default function App() {
 
         {notice && <div className="notice">{notice}</div>}
 
+        {bnKeys && (
+          <BengaliKeyboard
+            onClose={() => setBnKeys(false)}
+            onKey={(ch) => {
+              if (ch === '') setDraft((d) => d.slice(0, -1))
+              else setDraft((d) => d + ch)
+              inputRef.current?.focus()
+            }}
+          />
+        )}
+
         <footer className="composer">
           <button className={`mic ${listening ? 'rec' : ''}`} onClick={toggleMic} title="Microphone">
             {listening ? '■' : '◉'}
           </button>
           <input
+            ref={inputRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
