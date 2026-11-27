@@ -143,7 +143,7 @@ def _flushable(pending: str) -> bool:
 
 
 async def _stream_once(
-    entry: Any, messages: List[Dict[str, str]], send: Any
+    entry: Any, messages: List[Dict[str, str]], send: Any, *, relaxed: bool = False
 ) -> tuple[str, Any]:
     """Stream one reply, holding back a possible trailing tool-call JSON.
 
@@ -162,7 +162,7 @@ async def _stream_once(
         full += chunk
         await send({"type": "token", "text": chunk})
 
-    async for token in stream_model(entry, messages):
+    async for token in stream_model(entry, messages, relaxed=relaxed):
         if not holding:
             idx = token.find("{")
             if idx < 0:
@@ -201,7 +201,12 @@ async def _stream_with_tools(
     answer = ""
 
     for round_index in range(MAX_TOOL_ROUNDS + 1):
-        text, call = await _stream_once(entry, messages, send)
+        # First round: strict first-token deadline. Continuations: the provider
+        # just proved it works, so relax to the full timeout.
+        from providers import stream_model as _sm
+
+        _orig = entry
+        text, call = await _stream_once(entry, messages, send, relaxed=round_index > 0)
         answer += text
 
         if call is None or round_index >= MAX_TOOL_ROUNDS:

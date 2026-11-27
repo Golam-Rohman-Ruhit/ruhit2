@@ -54,7 +54,7 @@ def _load_bengali():
 
 # Bias the decoder toward the assistant's own name and both scripts; without
 # this, "Ruhit 2" is transcribed as "Rew it too" and the wake word never fires.
-_INITIAL_PROMPT = "রুহিত ২। Ruhit two."
+_INITIAL_PROMPT = ("রুহিত ২। Ruhit two. ডেস্কটপ ফাইল ফোল্ডার খোলো বন্ধ করো দেখাও শোনো বলো লিখো পড়ো সার্চ করো গুগল ব্রাউজার ইমেইল মেসেজ হোয়াটসঅ্যাপ আবহাওয়া আজকের খবর সময় কত মনে রাখো কাজ করো বাংলা ইংরেজি")
 
 
 def _prepare_cuda_dlls() -> bool:
@@ -200,14 +200,14 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
     if language not in ("en", "bn"):
         language = _decide_language(model, audio) if audio is not None else None
 
-    if bengali_available() and language == _DEFAULT_INDIC:
+    if os.environ.get("BN_MODEL", "1") == "1" and bengali_available() and language == _DEFAULT_INDIC:
         specialised = _load_bengali()
         if specialised is not None:
             model = specialised
 
     kwargs = {
         "vad_filter": False,  # the client already trims to speech; VAD here costs ~350 ms
-        "beam_size": 1,
+        "beam_size": 2,
         "initial_prompt": _INITIAL_PROMPT,
         "condition_on_previous_text": False,
         # Whisper loves to invent text on silence/noise; these thresholds make

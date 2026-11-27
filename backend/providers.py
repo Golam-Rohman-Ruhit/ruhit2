@@ -227,6 +227,7 @@ async def stream_model(
     messages: Sequence[Message],
     *,
     timeout: float | None = None,
+    relaxed: bool = False,
 ) -> AsyncIterator[str]:
     """Stream tokens from one model. Raises ProviderError to trigger fallback."""
     timeout = timeout or settings.request_timeout
@@ -239,14 +240,20 @@ async def stream_model(
     # few seconds is treated as failed, so the chain falls through instead of
     # leaving the user in silence (Gemini through the proxy sometimes takes
     # 40 s+ even when it eventually succeeds).
-    # Per-provider first-token budget: a local model can need a minute to load
-    # into VRAM, while a cloud model that has not answered in a few seconds
-    # will not answer in time at all.
+    # Per-provider first-token budget:
+    # - Applies only to the FIRST token of a turn.
+    # - `relaxed=True` (tool-call continuations) uses the full timeout.
+    # - Local models need a minute to load; a cloud model that has not started
+    #   within a few seconds never will.
     per_provider = {
         "ollama": float(os.environ.get("OLLAMA_FIRST_TOKEN_TIMEOUT", "90")),
         "claude_code": float(os.environ.get("CLAUDE_FIRST_TOKEN_TIMEOUT", "300")),
     }
     deadline = per_provider.get(provider, float(os.environ.get("FIRST_TOKEN_TIMEOUT", "8")))
+    if relaxed:
+        # Continuation after a tool result: the same provider just answered,
+        # and the prompt is now larger, so give it the full request timeout.
+        deadline = timeout
 
     inner = _stream_model_inner(entry, messages, timeout)
     try:
@@ -281,6 +288,7 @@ async def _stream_model_inner(
     entry: ModelEntry,
     messages: Sequence[Message],
     timeout: float,
+    relaxed: bool = False,  # deadline is handled by the caller
 ) -> AsyncIterator[str]:
     provider = entry.provider
 
