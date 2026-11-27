@@ -16,7 +16,12 @@ const fs = require('fs')
 const http = require('http')
 const os = require('os')
 
-const ROOT = path.resolve(__dirname, '..')
+// In a packaged build __dirname lives inside app.asar, so the project (the
+// Python backend + .venv + data) is resolved from a real folder instead:
+// RUHIT2_ROOT if set, else the source checkout location.
+const ROOT = app.isPackaged
+  ? (process.env.RUHIT2_ROOT || 'C:\Users\Asus\Desktop\deepseek\ruhit2')
+  : path.resolve(__dirname, '..')
 const isDev = process.argv.includes('--dev')
 const BACKEND_URL = 'http://127.0.0.1:8000'
 const WHATSAPP_PORT = 8010
