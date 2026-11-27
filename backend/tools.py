@@ -118,6 +118,41 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         "description": "List the assistant's recurring scheduled tasks.",
         "args": {},
     },
+    {
+        "name": "run_python",
+        "description": "Execute Python code and return what it prints.",
+        "args": {"code": "string"},
+    },
+    {
+        "name": "screenshot",
+        "description": "Capture the screen to a PNG file and return its path.",
+        "args": {"path": "string (optional)"},
+    },
+    {
+        "name": "clipboard_get",
+        "description": "Read the current Windows clipboard text.",
+        "args": {},
+    },
+    {
+        "name": "clipboard_set",
+        "description": "Copy text to the Windows clipboard.",
+        "args": {"text": "string"},
+    },
+    {
+        "name": "window_list",
+        "description": "List visible windows with their titles.",
+        "args": {},
+    },
+    {
+        "name": "window_focus",
+        "description": "Bring a window to the front by title fragment.",
+        "args": {"title": "string"},
+    },
+    {
+        "name": "read_pdf",
+        "description": "Extract text from a PDF file.",
+        "args": {"path": "string", "pages": "string like '1-5' (optional)"},
+    },
 ]
 
 FEEDS = {
@@ -285,6 +320,107 @@ def tool_recall(query: str) -> str:
     return _trim("\n".join(hits) or "nothing remembered about that yet")
 
 
+def tool_run_python(code: str) -> str:
+    """Execute Python in a subprocess and return captured stdout/stderr."""
+    if not code.strip():
+        return "no code provided"
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=str(HOME),
+            encoding="utf-8",
+            errors="ignore",
+        )
+    except subprocess.TimeoutExpired:
+        return "python timed out after 120s"
+    out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+    return _trim(out.strip() or f"(no output, exit {proc.returncode})")
+
+
+def tool_screenshot(path: str = "") -> str:
+    """Capture the primary screen to PNG using .NET (no extra dependency)."""
+    target = path or str(HOME / "Pictures" / "ruhit2-screenshot.png")
+    target_path = Path(os.path.expandvars(target)).expanduser()
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+        "$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
+        "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+        "$g=[System.Drawing.Graphics]::FromImage($bmp);"
+        "$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);"
+        f"$bmp.Save('{target_path}',[System.Drawing.Imaging.ImageFormat]::Png);"
+        "Write-Output 'ok'"
+    )
+    result = tool_shell(f'powershell -NoProfile -Command "{script}"', timeout=60)
+    return f"saved screenshot: {target_path}" if "ok" in result.lower() else result
+
+
+def tool_clipboard_set(text: str) -> str:
+    tmp = HOME / ".ruhit2-clip.txt"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        result = tool_shell(
+            f'powershell -NoProfile -Command "Get-Content -Raw -Encoding UTF8 \\"{tmp}\\" | Set-Clipboard"'
+        )
+        tmp.unlink(missing_ok=True)
+        return "copied to clipboard" if "error" not in result.lower() else result
+    except OSError as exc:
+        return f"clipboard failed: {exc}"
+
+
+def tool_window_list() -> str:
+    # Format-Table avoids nested quotes, which PowerShell mangles inside
+    # `-Command "..."` on the Windows shell.
+    script = (
+        "Get-Process | Where-Object {$_.MainWindowTitle -ne ''} | "
+        "Select-Object -First 40 -Property Id,MainWindowTitle | "
+        "Format-Table -AutoSize | Out-String -Width 120"
+    )
+    return tool_shell(f'powershell -NoProfile -Command "{script}"')
+
+
+def tool_window_focus(title: str) -> str:
+    """Bring a window to the front (WScript.Shell.AppActivate — no P/Invoke)."""
+    if not title:
+        return "no window title given"
+    safe = title.replace("'", "")
+    script = (
+        f"$p=Get-Process | Where-Object {{$_.MainWindowTitle -like '*{safe}*'}} | "
+        "Select-Object -First 1; "
+        "if($p){$sh=New-Object -ComObject WScript.Shell; "
+        "$sh.AppActivate($p.Id) | Out-Null; "
+        'Write-Output "focused: $($p.MainWindowTitle)"}'
+        "else{Write-Output 'window not found'}"
+    )
+    return tool_shell(f'powershell -NoProfile -Command "{script}"')
+
+
+def tool_read_pdf(path: str, pages: str = "") -> str:
+    candidate = Path(os.path.expandvars(path)).expanduser()
+    if not candidate.is_file():
+        return f"not a file: {candidate}"
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(str(candidate))
+        indices = range(len(reader.pages))
+        if pages and "-" in pages:
+            start, _, end = pages.partition("-")
+            try:
+                indices = range(max(0, int(start) - 1), min(len(reader.pages), int(end)))
+            except ValueError:
+                pass
+        text = "\n".join((reader.pages[i].extract_text() or "") for i in indices)
+        return _trim(text.strip() or "(no extractable text — scanned PDF?)")
+    except ImportError:
+        return "pypdf not installed (pip install pypdf)"
+    except Exception as exc:  # noqa: BLE001
+        return f"pdf read failed: {exc}"
+
+
 def run_tool(name: str, args: Dict[str, Any]) -> str:
     """Dispatch a tool call by name; never raises."""
     try:
@@ -339,6 +475,20 @@ def run_tool(name: str, args: Dict[str, Any]) -> str:
                 args.get("name", "task"), args.get("prompt", ""), args.get("cron", "0 9 * * *")
             )
             return f"scheduled task {task_id}"
+        if name == "run_python":
+            return tool_run_python(args.get("code", ""))
+        if name == "screenshot":
+            return tool_screenshot(args.get("path", ""))
+        if name == "clipboard_get":
+            return tool_shell("powershell -NoProfile -Command Get-Clipboard -Raw")
+        if name == "clipboard_set":
+            return tool_clipboard_set(args.get("text", ""))
+        if name == "window_list":
+            return tool_window_list()
+        if name == "window_focus":
+            return tool_window_focus(args.get("title", ""))
+        if name == "read_pdf":
+            return tool_read_pdf(args.get("path", ""), args.get("pages", ""))
         if name == "list_schedules":
             import scheduler
 
@@ -355,14 +505,16 @@ def run_tool(name: str, args: Dict[str, Any]) -> str:
 
 
 def tool_prompt_block() -> str:
-    """Compact tool menu injected into the system prompt."""
-    lines = ["Available tools (call at most one per reply):"]
+    """Compact tool menu injected into the system prompt.
+
+    Kept terse on purpose: every token here is paid for on each turn, and a
+    lean prompt measurably shortens the first-token latency on the free tier.
+    """
+    lines = ["Tools (one call per reply):"]
     for spec in TOOL_SPECS:
-        lines.append(f"- {spec['name']}: {spec['description']} args={json.dumps(spec['args'])}")
-    lines.append(
-        'To call a tool, reply with ONLY this JSON and nothing else: '
-        '{"tool": "<name>", "args": {...}}'
-    )
+        args = ",".join(spec["args"].keys())
+        lines.append(f"- {spec['name']}({args}): {spec['description']}")
+    lines.append('Call one with ONLY: {"tool":"<name>","args":{...}}')
     return "\n".join(lines)
 
 

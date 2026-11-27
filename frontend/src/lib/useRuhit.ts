@@ -21,8 +21,8 @@ export interface ChatMessage {
 export type OrbState = 'idle' | 'thinking' | 'speaking' | 'listening'
 
 const SESSION_KEY = 'ruhit2-session'
-const VAD_THRESHOLD = 0.018 // RMS above which we consider it speech
-const SILENCE_MS = 750 // silence that ends an utterance
+const VAD_THRESHOLD = 0.016 // RMS above which we consider it speech
+const SILENCE_MS = 600 // silence that ends an utterance
 const WAKE_WINDOW_MS = 9000 // keep listening for a command after the wake word
 // Word-boundary match: "ruhit", "ruhit 2", "ruhit two" and
 // "রুহিত" all wake the assistant.
@@ -62,6 +62,11 @@ export function useRuhit() {
   const raf = useRef<number>(0)
   const current = useRef<string>('')
   const speakRef = useRef<(text: string) => Promise<void>>(async () => {})
+  // Sentence-level speech queue: voice starts on the first finished sentence
+  // instead of waiting for the whole answer.
+  const speechChain = useRef<Promise<void>>(Promise.resolve())
+  const speechBuf = useRef('')
+  const speakChunk = useRef<(text: string) => void>(() => {})
 
   // microphone / VAD
   const stream = useRef<MediaStream | null>(null)
@@ -121,6 +126,10 @@ export function useRuhit() {
         setNotice(`${msg.model} failed — trying next model`)
         setTimeout(() => setNotice(''), 3500)
       } else if (msg.type === 'token') {
+        if (voiceReplies) {
+          speechBuf.current += msg.text
+          speakChunk.current(msg.text)
+        }
         setState('speaking')
         setMessages((prev) => {
           const next = [...prev]
@@ -140,12 +149,17 @@ export function useRuhit() {
           return next
         })
       } else if (msg.type === 'done') {
+        if (voiceReplies && speechBuf.current.trim()) {
+          const rest = speechBuf.current.trim()
+          speechBuf.current = ''
+          speechChain.current = speechChain.current.then(() => speakRef.current(rest)).catch(() => {})
+        }
+        speechBuf.current = ''
         setMessages((prev) => {
           const next = [...prev]
           const last = next[next.length - 1]
           if (last && last.role === 'assistant') {
             next[next.length - 1] = { ...last, pending: false }
-            if (voiceReplies && last.text.trim()) void speakRef.current(last.text)
           }
           return next
         })
@@ -188,11 +202,14 @@ export function useRuhit() {
       src.buffer = audio
       src.connect(analyser.current)
       setState('speaking')
-      src.onended = () => {
-        setLevel(0)
-        setState(listeningRef.current ? 'listening' : 'idle')
-      }
-      src.start()
+      await new Promise<void>((resolve) => {
+        src.onended = () => {
+          setLevel(0)
+          resolve()
+        }
+        src.start()
+      })
+      setState(listeningRef.current ? 'listening' : 'idle')
     } catch {
       const utter = new SpeechSynthesisUtterance(text)
       utter.lang = lang === 'bn' ? 'bn-BD' : 'en-US'
@@ -201,6 +218,20 @@ export function useRuhit() {
     }
   }, [])
   speakRef.current = speak
+
+  // Speak each completed sentence as soon as it exists (chained so clips never
+  // overlap), which makes replies feel immediate.
+  speakChunk.current = (incoming: string) => {
+    if (!incoming) return
+    const buf = speechBuf.current
+    const match = buf.match(/^[\s\S]*?[.!?।](?=\s|$)/)
+    if (!match || match[0].trim().length < 12) return
+    const sentence = match[0].trim()
+    speechBuf.current = buf.slice(match[0].length)
+    speechChain.current = speechChain.current
+      .then(() => speak(sentence))
+      .catch(() => {})
+  }
 
   // ---- send --------------------------------------------------------------
   const send = useCallback((text: string) => {

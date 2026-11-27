@@ -4,8 +4,8 @@ Running STT here (instead of the browser SpeechRecognition API) is what lets
 Ruhit 2 listen continuously from the desktop app: no Chrome/Edge tab, no
 Google speech endpoint, and Bengali works reliably.
 
-WHISPER_MODEL selects the size (tiny|base|small|medium|large-v3). `medium` is
-the default: it is the smallest model that transcribes Bengali accurately, and
+WHISPER_MODEL selects the size (tiny|base|small|medium|large-v3). `large-v3` is
+the default: it is the first size that transcribes Bengali reliably, and
 on the RTX 3060 it runs several times faster than real time.
 """
 
@@ -19,7 +19,7 @@ from typing import Optional
 
 _model = None
 _lock = threading.Lock()
-_model_name = os.environ.get("WHISPER_MODEL", "medium")
+_model_name = os.environ.get("WHISPER_MODEL", "large-v3")
 
 # Bias the decoder toward the assistant's own name and both scripts; without
 # this, "Ruhit 2" is transcribed as "Rew it too" and the wake word never fires.
