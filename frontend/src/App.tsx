@@ -93,7 +93,11 @@ export default function App() {
     : listening ? (wakeEnabled ? 'AWAITING COMMAND' : 'LISTENING')
     : 'STANDBY'
 
-  const transcript = useMemo(() => (heard ? `“${heard}”` : '—'), [heard])
+  const transcript = useMemo(() => {
+    if (!heard) return '—'
+    const short = heard.length > 90 ? `${heard.slice(0, 90)}…` : heard
+    return `“${short}”`
+  }, [heard])
 
   return (
     <div className={`app ${booting ? 'booting' : ''}`}>

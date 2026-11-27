@@ -180,6 +180,8 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
         "no_speech_threshold": 0.6,
         "log_prob_threshold": -1.0,
         "compression_ratio_threshold": 2.4,
+        # Kill the "word word word word" loop Whisper falls into on noise.
+        "no_repeat_ngram_size": 3,
         "hallucination_silence_threshold": 0.5,
     }
     if language:
@@ -187,6 +189,16 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
 
     segments, info = model.transcribe(audio if audio is not None else str(path), **kwargs)
     text = "".join(segment.text for segment in segments).strip()
+
+    # Drop degenerate output: the same bigram repeated over and over is a
+    # hallucination loop on noise, not speech.
+    words = text.split()
+    if len(words) >= 8:
+        bigrams = list(zip(words, words[1:]))
+        most_common = max((bigrams.count(b) for b in set(bigrams)), default=0)
+        if most_common >= 5:
+            print(f"[stt] dropped repetitive hallucination: {text[:60]!r}")
+            text = ""
 
     # The decoder sometimes appends its own prompt to the transcript.
     for echo in (
