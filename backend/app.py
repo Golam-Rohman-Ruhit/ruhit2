@@ -587,6 +587,19 @@ async def _startup() -> None:
         except Exception as exc:  # noqa: BLE001
             print(f"[ruhit2] greeting prewarm skipped: {exc}")
 
+        # Warm the local fallback model as well: a cold 7 GB Ollama model needs
+        # ~30-60 s to load, which would otherwise blow the first call's budget.
+        try:
+            local = next((e for e in settings.tier("default").chain if e.provider == "ollama"), None)
+            if local is not None:
+                async for _ in stream_model(
+                    local, [{"role": "user", "content": "hi"}], timeout=180
+                ):
+                    break
+                print("[ruhit2] local model warmed")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ruhit2] local prewarm skipped: {exc}")
+
         # Open the TLS connection to the default model so the first user turn
         # does not pay the handshake.
         try:

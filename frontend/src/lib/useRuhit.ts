@@ -170,6 +170,13 @@ export function useRuhit() {
       } else if (msg.type === 'error') {
         setNotice(msg.message)
         setState('idle')
+        if (voiceReplies) {
+          void speakRef.current(
+            msg.message.includes('all models')
+              ? 'I could not reach any model, sir. Please check the network.'
+              : msg.message,
+          )
+        }
         setMessages((prev) => [
           ...prev,
           { id: newId(), role: 'assistant', text: `⚠ ${msg.message}`, pending: false },

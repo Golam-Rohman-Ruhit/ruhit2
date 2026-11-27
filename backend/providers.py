@@ -239,7 +239,14 @@ async def stream_model(
     # few seconds is treated as failed, so the chain falls through instead of
     # leaving the user in silence (Gemini through the proxy sometimes takes
     # 40 s+ even when it eventually succeeds).
-    deadline = float(os.environ.get("FIRST_TOKEN_TIMEOUT", "7"))
+    # Per-provider first-token budget: a local model can need a minute to load
+    # into VRAM, while a cloud model that has not answered in a few seconds
+    # will not answer in time at all.
+    per_provider = {
+        "ollama": float(os.environ.get("OLLAMA_FIRST_TOKEN_TIMEOUT", "90")),
+        "claude_code": float(os.environ.get("CLAUDE_FIRST_TOKEN_TIMEOUT", "300")),
+    }
+    deadline = per_provider.get(provider, float(os.environ.get("FIRST_TOKEN_TIMEOUT", "8")))
 
     inner = _stream_model_inner(entry, messages, timeout)
     try:
