@@ -120,9 +120,9 @@ voice:
   # Warm, soft female voices (English + Bengali), slightly slower than default.
   voices:
     en: "en-US-AvaMultilingualNeural"
-    bn: "bn-IN-TanishaaNeural"
-  rate: "-6%"
-  pitch: "+2Hz"
+    bn: "bn-BD-NabanitaNeural"
+  rate: "-2%"
+  pitch: "+0Hz"
 
 behavior:
   system_prompt: |

@@ -99,12 +99,22 @@ def _load():
         except Exception:
             pass
 
-        try:
-            _model = WhisperModel(_model_name, device=device, compute_type=compute)
-            print(f"[stt] whisper {_model_name} on {device} ({compute})")
-        except Exception as exc:  # GPU present but libraries unusable
-            print(f"[stt] cuda unavailable ({exc}); falling back to CPU")
-            _model = WhisperModel(_model_name, device="cpu", compute_type="int8")
+        # Try the requested size, then step down: a laptop GPU that cannot
+        # hold large-v3 should still give usable Bengali rather than failing.
+        candidates = [_model_name] + [
+            size for size in ("medium", "small", "base") if size != _model_name
+        ]
+        last_error: Exception | None = None
+        for size in candidates:
+            for dev, comp in ((device, compute), ("cpu", "int8")):
+                try:
+                    _model = WhisperModel(size, device=dev, compute_type=comp)
+                    print(f"[stt] whisper {size} on {dev} ({comp})")
+                    return _model
+                except Exception as exc:  # noqa: BLE001
+                    last_error = exc
+                    print(f"[stt] {size} on {dev} failed: {exc}")
+        raise RuntimeError(f"no Whisper model could be loaded: {last_error}")
     return _model
 
 
@@ -131,7 +141,7 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
 
     kwargs = {
         "vad_filter": True,
-        "beam_size": 5,
+        "beam_size": 2,
         "initial_prompt": _INITIAL_PROMPT,
         "condition_on_previous_text": False,
     }

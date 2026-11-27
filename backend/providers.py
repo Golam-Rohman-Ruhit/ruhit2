@@ -13,6 +13,24 @@ from config import ModelEntry, settings
 
 Message = Dict[str, str]
 
+_clients: Dict[str, httpx.AsyncClient] = {}
+
+
+def _client(name: str, timeout: float) -> httpx.AsyncClient:
+    """Return a shared keep-alive client for *name*.
+
+    Creating an AsyncClient per request forced a new TCP+TLS handshake every
+    turn; reusing one keeps connections warm and shaves first-token latency.
+    """
+    client = _clients.get(name)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=timeout,
+            limits=httpx.Limits(max_keepalive_connections=8, keepalive_expiry=120.0),
+        )
+        _clients[name] = client
+    return client
+
 
 class ProviderError(RuntimeError):
     """Raised when a provider cannot serve a request (triggers fallback)."""
@@ -39,13 +57,13 @@ async def _stream_openai_sse(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream(
-            "POST",
-            f"{url}/chat/completions",
-            json=_openai_payload(model, messages, True),
-            headers=headers,
-        ) as resp:
+    client = _client(url, timeout)
+    async with client.stream(
+        "POST",
+        f"{url}/chat/completions",
+        json=_openai_payload(model, messages, True),
+        headers=headers,
+    ) as resp:
             if resp.status_code >= 400:
                 body = (await resp.aread()).decode("utf-8", "ignore")[:300]
                 raise ProviderError(f"{model} HTTP {resp.status_code}: {body}")
@@ -74,13 +92,13 @@ async def _stream_ollama(
     *,
     timeout: float,
 ) -> AsyncIterator[str]:
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream(
-            "POST",
-            f"{settings.ollama_url}/api/chat",
-            json={"model": model, "messages": list(messages), "stream": True,
-                  "think": False},
-        ) as resp:
+    client = _client("ollama", timeout)
+    async with client.stream(
+        "POST",
+        f"{settings.ollama_url}/api/chat",
+        json={"model": model, "messages": list(messages), "stream": True,
+              "think": False},
+    ) as resp:
             if resp.status_code >= 400:
                 body = (await resp.aread()).decode("utf-8", "ignore")[:300]
                 raise ProviderError(f"ollama HTTP {resp.status_code}: {body}")
@@ -133,8 +151,8 @@ async def _stream_gemini(
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:streamGenerateContent?alt=sse&key={settings.gemini_key}"
     )
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream("POST", url, json=payload) as resp:
+    client = _client("gemini", timeout)
+    async with client.stream("POST", url, json=payload) as resp:
             if resp.status_code >= 400:
                 body = (await resp.aread()).decode("utf-8", "ignore")[:300]
                 raise ProviderError(f"gemini HTTP {resp.status_code}: {body}")
