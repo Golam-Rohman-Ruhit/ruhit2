@@ -23,15 +23,7 @@ _model_name = os.environ.get("WHISPER_MODEL", "large-v3")
 
 # Bias the decoder toward the assistant's own name and both scripts; without
 # this, "Ruhit 2" is transcribed as "Rew it too" and the wake word never fires.
-_INITIAL_PROMPT = (
-    # Wake phrase in both scripts, then the everyday command vocabulary, so the
-    # decoder prefers these words instead of near-misses ("দেখাও" -> "রাখাও").
-    "রুহিত ২. রুহিত দুই. Ruhit 2. Ruhit two. "
-    "ডেস্কটপ, ফাইল, ফোল্ডার, খোলো, বন্ধ করো, দেখাও, শোনো, বলো, লিখো, পড়ো, "
-    "সার্চ করো, গুগল, ব্রাউজার, ইমেইল, মেসেজ, হোয়াটসঅ্যাপ, আবহাওয়া, "
-    "আজকের খবর, সময় কত, মনে রাখো, কাজ করো, বাংলা, ইংরেজি. "
-    "Bengali and English conversation with a desktop assistant."
-)
+_INITIAL_PROMPT = "রুহিত ২। Ruhit two."
 
 
 def _prepare_cuda_dlls() -> bool:
@@ -147,12 +139,9 @@ _INDIC = {"bn", "hi", "ur", "as", "or", "ne", "mr", "sa", "pa", "gu", "ta", "te"
 _DEFAULT_INDIC = os.environ.get("ASSISTANT_LANG", "bn")
 
 
-def _decide_language(model, path: str | Path) -> Optional[str]:
+def _decide_language(model, audio) -> Optional[str]:
     """Pick the decoding language from Whisper's audio language probe."""
     try:
-        from faster_whisper.audio import decode_audio
-
-        audio = decode_audio(str(path), sampling_rate=16000)
         top, _prob, _all_probs = model.detect_language(audio=audio[: 16000 * 30])
     except Exception:
         return None
@@ -168,20 +157,47 @@ def transcribe(path: str | Path, language: Optional[str] = None) -> dict:
     """Transcribe an audio file, auto-detecting English vs Bengali."""
     model = _load()
 
+    # Decode once: the language probe and the transcription share the array.
+    audio = None
+    try:
+        from faster_whisper.audio import decode_audio
+
+        audio = decode_audio(str(path), sampling_rate=16000)
+    except Exception:
+        audio = None
+
     if language not in ("en", "bn"):
-        language = _decide_language(model, path)
+        language = _decide_language(model, audio) if audio is not None else None
 
     kwargs = {
         "vad_filter": True,
+        "vad_parameters": {"min_silence_duration_ms": 300},
         "beam_size": 2,
         "initial_prompt": _INITIAL_PROMPT,
         "condition_on_previous_text": False,
+        # Whisper loves to invent text on silence/noise; these thresholds make
+        # it return nothing instead of a plausible-looking hallucination.
+        "temperature": 0.0,
+        "no_speech_threshold": 0.6,
+        "log_prob_threshold": -1.0,
+        "compression_ratio_threshold": 2.4,
+        "hallucination_silence_threshold": 0.5,
     }
     if language:
         kwargs["language"] = language
 
-    segments, info = model.transcribe(str(path), **kwargs)
+    segments, info = model.transcribe(audio if audio is not None else str(path), **kwargs)
     text = "".join(segment.text for segment in segments).strip()
+
+    # The decoder sometimes appends its own prompt to the transcript.
+    for echo in (
+        "Bengali and English conversation with a desktop assistant.",
+        "Ruhit 2. Ruhit two.",
+        "রুহিত ২। রুহিত দুই।",
+        "রুহিত ২।",
+    ):
+        text = text.replace(echo, " ")
+    text = " ".join(text.split())
     detected = info.language
 
     # The script itself is decisive: Bengali or Devanagari output both mean the

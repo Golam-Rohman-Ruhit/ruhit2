@@ -332,3 +332,5 @@ body::before {
 }
 .modal-card .qr { width: 260px; height: 260px; background: #fff; border-radius: 10px; padding: 8px; }
 .modal-card .dim { color: var(--dim); font-size: 12px; margin: 0; }
+
+.alias { color: var(--dim); font-size: 11px; letter-spacing: 0.2em; }

@@ -6,8 +6,10 @@
  * WhatsApp through the local Baileys session.
  */
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage } =
-  require('electron')
+const {
+  app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage,
+  globalShortcut,
+} = require('electron')
 const { spawn } = require('child_process')
 const path = require('path')
 const fs = require('fs')
@@ -107,7 +109,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 620,
     backgroundColor: '#070605',
-    title: 'Ruhit 2',
+    title: 'Ruhit 2 — Jarvis',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -238,6 +240,14 @@ if (!gotLock) {
     buildTray()
     startWhatsApp()
 
+    // Reliable wake when the mic misses the name: Ctrl+Alt+R brings the window
+    // up and starts listening; Ctrl+Alt+Space just shows it.
+    globalShortcut.register('Control+Alt+R', () => {
+      showWindow()
+      mainWindow?.webContents.send('set-listening', true)
+    })
+    globalShortcut.register('Control+Alt+Space', () => showWindow())
+
     app.setLoginItemSettings({ openAtLogin: true, name: 'Ruhit 2' })
   })
 
@@ -245,6 +255,7 @@ if (!gotLock) {
   app.on('window-all-closed', () => {})
   app.on('before-quit', () => {
     quitting = true
+    globalShortcut.unregisterAll()
     stopBackend()
   })
 }

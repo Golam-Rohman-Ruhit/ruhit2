@@ -50,7 +50,11 @@ export default function App() {
   return (
     <div className="app">
       <section className="stage">
-        <div className="orb-wrap">
+        <div
+          className="orb-wrap"
+          onClick={() => { if (!listening) toggleMic() }}
+          title={listening ? 'Listening' : 'Click to talk'}
+        >
           <Orb state={orbState} level={level} />
           <div className="orb-halo" data-state={orbState} />
         </div>
@@ -68,7 +72,7 @@ export default function App() {
 
       <aside className="panel">
         <header className="panel-head">
-          <div className="title">Ruhit 2</div>
+          <div className="title">Ruhit 2 <span className="alias">· Jarvis</span></div>
           <div className="controls">
             <button
               className={`chip ${wakeEnabled ? 'on' : ''}`}

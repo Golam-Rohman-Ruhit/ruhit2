@@ -24,9 +24,10 @@ const SESSION_KEY = 'ruhit2-session'
 const VAD_THRESHOLD = 0.016 // RMS above which we consider it speech
 const SILENCE_MS = 600 // silence that ends an utterance
 const WAKE_WINDOW_MS = 9000 // keep listening for a command after the wake word
-// Word-boundary match: "ruhit", "ruhit 2", "ruhit two" and
-// "রুহিত" all wake the assistant.
-const WAKE_RE = /(?:^|[^\w])ruhit(?:\s*(?:2|two))?|রুহিত/i
+// One assistant, two names. Whisper reliably mis-hears "Ruhit" as রহিত /
+// রুইত / "ru hit", so those variants wake it too.
+const WAKE_RE =
+  /(?:^|[^\w])(ruhit|ru\s*hit|jarvis)(?:\s*(?:2|two))?|(?:রুহি(?:ত|তো|তু)?|রহিত|রুইত|জার্ভিস)/i
 
 function newId() {
   return Math.random().toString(36).slice(2, 10)
@@ -273,6 +274,14 @@ export function useRuhit() {
       }
 
       if (wakeRef.current && Date.now() < awakeUntil.current) {
+        send(clean)
+        return
+      }
+
+      // "jarvis"/"ruhit" heard as part of a longer sentence still counts.
+      if (wakeRef.current && clean.length > 6 && /(open|close|search|what|how|tell|play|write|send|খোলো|বলো|খুঁজে|পাঠাও)/i.test(clean)) {
+        awakeUntil.current = Date.now() + WAKE_WINDOW_MS
+        ;(window as any).ruhitDesktop?.showWindow?.()
         send(clean)
         return
       }
