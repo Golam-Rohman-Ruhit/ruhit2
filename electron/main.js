@@ -19,8 +19,18 @@ const os = require('os')
 // In a packaged build __dirname lives inside app.asar, so the project (the
 // Python backend + .venv + data) is resolved from a real folder instead:
 // RUHIT2_ROOT if set, else the source checkout location.
+const LOG_FILE = path.join(os.tmpdir(), 'ruhit2-main.log')
+const dlog = (msg) => {
+  try {
+    fs.appendFileSync(LOG_FILE, `${new Date().toISOString()} ${msg}
+`)
+  } catch {
+    /* ignore */
+  }
+}
+
 const ROOT = app.isPackaged
-  ? (process.env.RUHIT2_ROOT || 'C:\Users\Asus\Desktop\deepseek\ruhit2')
+  ? (process.env.RUHIT2_ROOT || 'C:/Users/Asus/Desktop/deepseek/ruhit2')
   : path.resolve(__dirname, '..')
 const isDev = process.argv.includes('--dev')
 const BACKEND_URL = 'http://127.0.0.1:8000'
@@ -44,6 +54,7 @@ function pythonExe() {
 
 function startBackend() {
   if (backend) return
+  dlog(`startBackend root=${ROOT} packaged=${app.isPackaged} python=${pythonExe()}`)
   const env = {
     ...process.env,
     HTTP_PROXY: process.env.HTTP_PROXY || 'http://127.0.0.1:7897',
@@ -75,7 +86,11 @@ Set RUHIT2_ROOT or run install.bat.`,
   )
 
   backend.stdout?.on('data', (d) => process.stdout.write(`[backend] ${d}`))
-  backend.stderr?.on('data', (d) => process.stderr.write(`[backend] ${d}`))
+  backend.stderr?.on('data', (d) => {
+    process.stderr.write(`[backend] ${d}`)
+    dlog(`[backend:err] ${String(d).slice(0, 500)}`)
+  })
+  backend.on('error', (err) => dlog(`[backend] spawn error: ${err.message}`))
   backend.on('exit', (code) => {
     backend = null
     if (quitting) return
