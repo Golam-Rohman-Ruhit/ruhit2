@@ -1,0 +1,161 @@
+# Ruhit 2 — data sources ("agents") registry
+#
+# status:
+#   ready       working now, no credentials needed
+#   needs_key   add the named env var to .env, then set enabled: true
+#   needs_oauth interactive sign-in from the provider (run the helper it names)
+#   unsupported not available on Windows or not implemented yet
+#
+# `enabled: true` makes the source available to the tools/agent loop.
+# Adding a key or flipping enabled never requires a code change.
+
+sources:
+  news_rss:
+    label: News / RSS
+    status: ready
+    enabled: true
+    note: "BBC, Al Jazeera, TechCrunch, Daily Star, Prothom Alo built in"
+
+  obsidian:
+    label: Obsidian
+    status: ready
+    enabled: true
+    path: "C:/Users/Asus/Documents/Obsidian Vault"
+    note: "Markdown vault is read directly by file tools"
+
+  local_folders:
+    label: Local folders
+    status: ready
+    enabled: true
+    paths:
+      - "C:/Users/Asus/Desktop"
+      - "C:/Users/Asus/Downloads"
+      - "C:/Users/Asus/Documents"
+
+  weather:
+    label: Weather
+    status: ready
+    enabled: true
+    note: "Open-Meteo, no API key"
+
+  gmail_imap:
+    label: Gmail
+    status: ready
+    enabled: true
+    note: "IMAP + SMTP with the saved app password (read, search, send)"
+    env: [GMAIL_USER, GMAIL_APP_PASSWORD]
+
+  outlook_imap:
+    label: Outlook
+    status: needs_key
+    enabled: false
+    env: [IMAP_HOST, IMAP_USER, IMAP_PASSWORD]
+
+  google_calendar:
+    label: Google Calendar
+    status: needs_oauth
+    enabled: false
+    note: "Google Cloud OAuth client + token file"
+
+  google_contacts:
+    label: Google Contacts
+    status: needs_oauth
+    enabled: false
+
+  google_drive:
+    label: Google Drive
+    status: needs_oauth
+    enabled: false
+
+  google_tasks:
+    label: Google Tasks
+    status: needs_oauth
+    enabled: false
+
+  github_notifications:
+    label: GitHub Notifications
+    status: needs_key
+    enabled: false
+    env: [GITHUB_TOKEN]
+
+  notion:
+    label: Notion
+    status: needs_key
+    enabled: false
+    env: [NOTION_TOKEN]
+
+  slack:
+    label: Slack
+    status: needs_key
+    enabled: false
+    env: [SLACK_BOT_TOKEN]
+
+  whatsapp:
+    label: WhatsApp
+    status: ready
+    enabled: true
+    note: "Pair once by scanning the QR in the app (Baileys desktop session)"
+    env: []
+
+  dropbox:
+    label: Dropbox
+    status: needs_key
+    enabled: false
+    env: [DROPBOX_TOKEN]
+
+  spotify:
+    label: Spotify
+    status: needs_oauth
+    enabled: false
+
+  strava:
+    label: Strava
+    status: needs_oauth
+    enabled: false
+
+  oura:
+    label: Oura Ring
+    status: needs_oauth
+    enabled: false
+
+  granola:
+    label: Granola (meeting notes)
+    status: needs_key
+    enabled: false
+    env: [GRANOLA_API_KEY]
+
+  imessage:
+    label: iMessage
+    status: unsupported
+    enabled: false
+    note: "macOS only"
+
+  apple_calendar:
+    label: Apple Calendar
+    status: unsupported
+    enabled: false
+    note: "macOS only"
+
+  apple_contacts:
+    label: Apple Contacts
+    status: unsupported
+    enabled: false
+    note: "macOS only"
+
+  apple_health:
+    label: Apple Health
+    status: unsupported
+    enabled: false
+    note: "macOS / iOS only"
+
+  apple_music:
+    label: Apple Music
+    status: unsupported
+    enabled: false
+    note: "macOS only"
+
+  apple_notes:
+    label: Apple Notes
+    status: unsupported
+    enabled: false
+    note: "macOS only"

@@ -1,0 +1,50 @@
+{
+  "name": "ruhit2-desktop",
+  "version": "1.0.0",
+  "description": "Ruhit 2 — local desktop AI assistant",
+  "main": "main.js",
+  "author": "Golam Rohman Ruhit",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win --dir"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.9",
+    "https-proxy-agent": "^9.1.0",
+    "pino": "^9.5.0",
+    "qrcode": "^1.5.4",
+    "undici": "^8.13.1"
+  },
+  "build": {
+    "appId": "com.ruhit2.assistant",
+    "productName": "Ruhit 2",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "whatsapp.js",
+      "assets/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

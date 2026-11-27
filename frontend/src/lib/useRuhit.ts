@@ -1,0 +1,396 @@
+/**
+ * Ruhit 2 client.
+ *
+ * Voice input records with MediaRecorder, segments speech with an energy VAD,
+ * and transcribes through the local Whisper endpoint (/api/stt). That removes
+ * the browser SpeechRecognition limitation entirely: continuous background
+ * listening works in the Electron window, on a hidden window, and offline.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  model?: string
+  tier?: string
+  tools?: string[]
+  pending?: boolean
+}
+
+export type OrbState = 'idle' | 'thinking' | 'speaking' | 'listening'
+
+const SESSION_KEY = 'ruhit2-session'
+const VAD_THRESHOLD = 0.018 // RMS above which we consider it speech
+const SILENCE_MS = 750 // silence that ends an utterance
+const WAKE_WINDOW_MS = 9000 // keep listening for a command after the wake word
+// Word-boundary match: "ruhit", "ruhit 2", "ruhit two" and
+// "রুহিত" all wake the assistant.
+const WAKE_RE = /(?:^|[^\w])ruhit(?:\s*(?:2|two))?|রুহিত/i
+
+function newId() {
+  return Math.random().toString(36).slice(2, 10)
+}
+
+function sessionId() {
+  let id = localStorage.getItem(SESSION_KEY)
+  if (!id) {
+    id = `s-${Date.now().toString(36)}`
+    localStorage.setItem(SESSION_KEY, id)
+  }
+  return id
+}
+
+export function useRuhit() {
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [state, setState] = useState<OrbState>('idle')
+  const [level, setLevel] = useState(0)
+  const [connected, setConnected] = useState(false)
+  const [activeModel, setActiveModel] = useState('')
+  const [activeTier, setActiveTier] = useState('')
+  const [listening, setListening] = useState(false)
+  const [wakeEnabled, setWakeEnabled] = useState(false)
+  const [voiceReplies, setVoiceReplies] = useState(true)
+  const [notice, setNotice] = useState('')
+  const [heard, setHeard] = useState('')
+  const [whatsappStatus, setWhatsappStatus] = useState('')
+  const [whatsappQr, setWhatsappQr] = useState<string | null>(null)
+
+  const ws = useRef<WebSocket | null>(null)
+  const audioCtx = useRef<AudioContext | null>(null)
+  const analyser = useRef<AnalyserNode | null>(null)
+  const raf = useRef<number>(0)
+  const current = useRef<string>('')
+  const speakRef = useRef<(text: string) => Promise<void>>(async () => {})
+
+  // microphone / VAD
+  const stream = useRef<MediaStream | null>(null)
+  const recorder = useRef<MediaRecorder | null>(null)
+  const chunks = useRef<Blob[]>([])
+  const vadTimer = useRef<number>(0)
+  const speaking = useRef(false)
+  const silence = useRef(0)
+  const awakeUntil = useRef(0)
+  const listeningRef = useRef(false)
+  const wakeRef = useRef(false)
+
+  // ---- audio level (drives the orb) --------------------------------------
+  useEffect(() => {
+    const tick = () => {
+      if (analyser.current) {
+        const data = new Uint8Array(analyser.current.frequencyBinCount)
+        analyser.current.getByteFrequencyData(data)
+        let sum = 0
+        for (const v of data) sum += v
+        setLevel(Math.min(1, sum / data.length / 90))
+      }
+      raf.current = requestAnimationFrame(tick)
+    }
+    raf.current = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf.current)
+  }, [])
+
+  // ---- websocket ---------------------------------------------------------
+  const connect = useCallback(() => {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+    const socket = new WebSocket(`${proto}://${location.host}/ws`)
+    ws.current = socket
+
+    socket.onopen = () => setConnected(true)
+    socket.onclose = () => {
+      setConnected(false)
+      setTimeout(connect, 1500)
+    }
+
+    socket.onmessage = (event) => {
+      const msg = JSON.parse(event.data)
+      if (msg.type === 'user_ack') {
+        setState('thinking')
+      } else if (msg.type === 'tier') {
+        setActiveTier(msg.label)
+        setMessages((prev) => {
+          const next = [...prev]
+          const last = next[next.length - 1]
+          if (last && last.role === 'assistant') next[next.length - 1] = { ...last, tier: msg.label }
+          return next
+        })
+      } else if (msg.type === 'model') {
+        setActiveModel(msg.model)
+        current.current = msg.model
+      } else if (msg.type === 'fallback') {
+        setNotice(`${msg.model} failed — trying next model`)
+        setTimeout(() => setNotice(''), 3500)
+      } else if (msg.type === 'token') {
+        setState('speaking')
+        setMessages((prev) => {
+          const next = [...prev]
+          const last = next[next.length - 1]
+          if (last && last.role === 'assistant' && last.pending) {
+            next[next.length - 1] = { ...last, text: last.text + msg.text, model: current.current }
+          }
+          return next
+        })
+      } else if (msg.type === 'tool') {
+        setMessages((prev) => {
+          const next = [...prev]
+          const last = next[next.length - 1]
+          if (last && last.role === 'assistant' && last.pending) {
+            next[next.length - 1] = { ...last, tools: [...(last.tools || []), msg.name] }
+          }
+          return next
+        })
+      } else if (msg.type === 'done') {
+        setMessages((prev) => {
+          const next = [...prev]
+          const last = next[next.length - 1]
+          if (last && last.role === 'assistant') {
+            next[next.length - 1] = { ...last, pending: false }
+            if (voiceReplies && last.text.trim()) void speakRef.current(last.text)
+          }
+          return next
+        })
+        setState('idle')
+      } else if (msg.type === 'error') {
+        setNotice(msg.message)
+        setState('idle')
+        setMessages((prev) => [
+          ...prev,
+          { id: newId(), role: 'assistant', text: `⚠ ${msg.message}`, pending: false },
+        ])
+      }
+    }
+  }, [voiceReplies])
+
+  useEffect(() => {
+    connect()
+    return () => ws.current?.close()
+  }, [connect])
+
+  // ---- TTS ---------------------------------------------------------------
+  const speak = useCallback(async (text: string) => {
+    const lang = /[ঀ-৿]/.test(text) ? 'bn' : 'en'
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, lang }),
+      })
+      if (!res.ok) throw new Error('tts failed')
+      const blob = await res.blob()
+      if (!audioCtx.current) audioCtx.current = new AudioContext()
+      if (!analyser.current) {
+        analyser.current = audioCtx.current.createAnalyser()
+        analyser.current.fftSize = 256
+        analyser.current.connect(audioCtx.current.destination)
+      }
+      const audio = await audioCtx.current.decodeAudioData(await blob.arrayBuffer())
+      const src = audioCtx.current.createBufferSource()
+      src.buffer = audio
+      src.connect(analyser.current)
+      setState('speaking')
+      src.onended = () => {
+        setLevel(0)
+        setState(listeningRef.current ? 'listening' : 'idle')
+      }
+      src.start()
+    } catch {
+      const utter = new SpeechSynthesisUtterance(text)
+      utter.lang = lang === 'bn' ? 'bn-BD' : 'en-US'
+      utter.onend = () => setState('idle')
+      speechSynthesis.speak(utter)
+    }
+  }, [])
+  speakRef.current = speak
+
+  // ---- send --------------------------------------------------------------
+  const send = useCallback((text: string) => {
+    const clean = text.trim()
+    if (!clean || !ws.current || ws.current.readyState !== WebSocket.OPEN) return
+    setMessages((prev) => [
+      ...prev,
+      { id: newId(), role: 'user', text: clean },
+      { id: newId(), role: 'assistant', text: '', pending: true },
+    ])
+    setState('thinking')
+    ws.current.send(JSON.stringify({ type: 'user', text: clean, session: sessionId() }))
+  }, [])
+
+  const handleTranscript = useCallback(
+    (text: string) => {
+      const clean = text.trim()
+      if (!clean) return
+      setHeard(clean)
+
+      const isWake = WAKE_RE.test(clean)
+      const command = clean.replace(WAKE_RE, '').replace(/^[,.\s]+/, '').trim()
+
+      if (isWake) {
+        awakeUntil.current = Date.now() + WAKE_WINDOW_MS
+        // "Ruhit" turns the interface on, even if the window was hidden in
+        // the tray.
+        ;(window as any).ruhitDesktop?.showWindow?.()
+        void speak('Hello Ruhit.')
+        if (command) send(command)
+        return
+      }
+
+      if (wakeRef.current && Date.now() < awakeUntil.current) {
+        send(clean)
+        return
+      }
+
+      // Continuous mode without the wake word: ignore chatter.
+      if (!wakeRef.current) send(clean)
+    },
+    [send, speak],
+  )
+
+  // ---- local Whisper transcription --------------------------------------
+  const transcribe = useCallback(
+    async (blob: Blob) => {
+      try {
+        const res = await fetch('/api/stt', {
+          method: 'POST',
+          headers: { 'Content-Type': blob.type || 'audio/webm' },
+          body: blob,
+        })
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}))
+          setNotice(err.hint || err.error || 'speech engine unavailable')
+          return
+        }
+        const data = await res.json()
+        if (data.text) handleTranscript(data.text)
+      } catch {
+        setNotice('speech engine unreachable')
+      }
+    },
+    [handleTranscript],
+  )
+
+  // ---- VAD recording loop ------------------------------------------------
+  const startMic = useCallback(async () => {
+    if (stream.current) return
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      })
+      stream.current = media
+
+      if (!audioCtx.current) audioCtx.current = new AudioContext()
+      const micAnalyser = audioCtx.current.createAnalyser()
+      micAnalyser.fftSize = 512
+      audioCtx.current.createMediaStreamSource(media).connect(micAnalyser)
+
+      const rec = new MediaRecorder(media, { mimeType: 'audio/webm' })
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.current.push(e.data)
+      }
+      rec.onstop = () => {
+        const blob = new Blob(chunks.current, { type: 'audio/webm' })
+        chunks.current = []
+        if (blob.size > 3500) void transcribe(blob)
+      }
+      recorder.current = rec
+
+      const buffer = new Uint8Array(micAnalyser.frequencyBinCount)
+      vadTimer.current = window.setInterval(() => {
+        if (!listeningRef.current) return
+        micAnalyser.getByteTimeDomainData(buffer)
+        let sum = 0
+        for (let i = 0; i < buffer.length; i++) {
+          const v = (buffer[i] - 128) / 128
+          sum += v * v
+        }
+        const rms = Math.sqrt(sum / buffer.length)
+
+        if (rms > VAD_THRESHOLD) {
+          silence.current = 0
+          if (!speaking.current) {
+            speaking.current = true
+            chunks.current = []
+            if (rec.state === 'inactive') rec.start()
+            setState('listening')
+          }
+        } else if (speaking.current) {
+          silence.current += 120
+          if (silence.current > SILENCE_MS) {
+            speaking.current = false
+            if (rec.state === 'recording') rec.stop()
+            setState(wakeRef.current ? 'listening' : 'idle')
+          }
+        }
+      }, 120)
+
+      setListening(true)
+      listeningRef.current = true
+      setState('listening')
+    } catch (err) {
+      setNotice('Microphone unavailable — check Windows privacy settings.')
+      console.warn(err)
+    }
+  }, [transcribe])
+
+  const stopMic = useCallback(() => {
+    listeningRef.current = false
+    setListening(false)
+    setState('idle')
+    window.clearInterval(vadTimer.current)
+    try {
+      recorder.current?.stop()
+    } catch {
+      /* ignore */
+    }
+    stream.current?.getTracks().forEach((t) => t.stop())
+    stream.current = null
+    recorder.current = null
+  }, [])
+
+  const toggleMic = useCallback(() => {
+    if (listeningRef.current) stopMic()
+    else void startMic()
+  }, [startMic, stopMic])
+
+  const toggleWake = useCallback(() => {
+    const next = !wakeRef.current
+    wakeRef.current = next
+    setWakeEnabled(next)
+    if (next) {
+      awakeUntil.current = 0
+      if (!listeningRef.current) void startMic()
+      void speak('Hello Ruhit.')
+    }
+  }, [speak, startMic])
+
+  // ---- desktop bridge (Electron) ----------------------------------------
+  useEffect(() => {
+    const desktop = (window as any).ruhitDesktop
+    if (!desktop) return
+
+    desktop.listening?.onCommand?.((value: boolean) => {
+      if (value) void startMic()
+      else stopMic()
+    })
+
+    desktop.whatsapp?.onQr?.((qr: string) => setWhatsappQr(qr))
+    desktop.whatsapp?.onStatus?.((status: string) => setWhatsappStatus(status))
+    desktop.whatsapp?.status?.().then((s: string) => setWhatsappStatus(s)).catch(() => {})
+  }, [startMic, stopMic])
+
+  // Auto-start listening: the whole point of the desktop build.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      wakeRef.current = true
+      setWakeEnabled(true)
+      void startMic()
+    }, 1200)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  return {
+    messages, state, level, connected, activeModel, activeTier, notice,
+    listening, wakeEnabled, voiceReplies, heard, whatsappStatus, whatsappQr,
+    send, speak, toggleMic, toggleWake, setVoiceReplies, setWhatsappQr,
+  }
+}

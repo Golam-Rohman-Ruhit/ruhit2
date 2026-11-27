@@ -1,0 +1,30 @@
+# secrets
+.env
+*.pem
+*.key
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# node
+node_modules/
+frontend/dist/
+electron/release/
+electron/dist/
+
+# runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
+logs/
+
+# os
+Thumbs.db
+.DS_Store
+
+# test artefacts
+_bn_test.mp3
+playwright-report/

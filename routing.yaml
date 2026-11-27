@@ -1,0 +1,149 @@
+# Ruhit 2 — model routing (single source of truth, edit freely)
+#
+# Rules implemented in backend/routing.py:
+#   1. Coding-looking task   -> coding tier (Claude Code, runs on your DeepSeek key)
+#   2. Hard reasoning/analysis -> hard tier (DeepSeek V4 Pro)
+#   3. Everything else       -> default tier, then fall through the chain on error
+#
+# A tier is an ordered chain: the first model that answers wins. If a model
+# errors, times out, or is not configured, the next entry is tried.
+
+tiers:
+  default:
+    label: "Gemini 3.1 Flash Lite"
+    chain:
+      - provider: gemini
+        model: gemini-3.1-flash-lite
+      - provider: nvidia
+        model: nvidia/nemotron-3.5-lightning-30b-a3b
+      - provider: glm
+        model: glm-4.7-flash
+      - provider: ollama
+        model: llama3.2:latest
+
+  hard:
+    label: "DeepSeek V4 Pro"
+    chain:
+      - provider: deepseek
+        model: deepseek-v4-pro
+      # If DeepSeek is unavailable, do not silently downgrade a hard task to a
+      # small model — fall back to the free chain only after it fails.
+      - provider: gemini
+        model: gemini-3.1-flash-lite
+      - provider: ollama
+        model: llama3.2:latest
+
+  coding:
+    label: "Claude Code (DeepSeek)"
+    chain:
+      - provider: claude_code
+        model: claude-code
+      # If the CLI is unavailable, escalate to DeepSeek rather than dropping
+      # a coding task onto a small chat model.
+      - provider: deepseek
+        model: deepseek-v4-pro
+      - provider: gemini
+        model: gemini-3.1-flash-lite
+
+classifier:
+  # Heuristic escalation. Scores >= coding_threshold go to the coding tier,
+  # >= hard_threshold go to the hard tier. Each keyword hit = 2 points.
+  hard_threshold: 4
+  coding_threshold: 4
+  max_simple_chars: 400          # longer prompts lean harder
+  hard_keywords:
+    - "prove"
+    - "derive"
+    - "step by step"
+    - "step-by-step"
+    - "analyze"
+    - "analyse"
+    - "research"
+    - "architecture"
+    - "strategy"
+    - "compare in depth"
+    - "trade-off"
+    - "tradeoff"
+    - "optimize"
+    - "algorithm"
+    - "thesis"
+    - "literature review"
+    - "essay"
+    - "report"
+    - "plan a"
+    - "debug why"
+    - "root cause"
+  coding_keywords:
+    - "write code"
+    - "write a script"
+    - "script"
+    - "code"
+    - "bug"
+    - "refactor"
+    - "implement"
+    - "function"
+    - "class "
+    - "api endpoint"
+    - "compile error"
+    - "stack trace"
+    - "traceback"
+    - "unit test"
+    - "pytest"
+    - "npm"
+    - "pip install"
+    - "git "
+    - "repo"
+    - "sql"
+    - "regex"
+    - "typescript"
+    - "python"
+    - "javascript"
+    - "react"
+    - "fastapi"
+  coding_file_hints:
+    - ".py"
+    - ".ts"
+    - ".tsx"
+    - ".js"
+    - ".rs"
+    - ".go"
+    - ".java"
+    - ".sql"
+    - ".html"
+    - ".css"
+
+voice:
+  reply_phrase: "Hello Ruhit."
+  # Bare "ruhit" is a wake word too: the user says the name to bring the
+  # interface up, then continues speaking the instruction.
+  wake_words: ["ruhit", "ruhit 2", "ruhit two", "ruhit2", "রুহিত ২", "রুহিত"]
+  # Warm, soft female voices (English + Bengali), slightly slower than default.
+  voices:
+    en: "en-US-AvaMultilingualNeural"
+    bn: "bn-IN-TanishaaNeural"
+  rate: "-6%"
+  pitch: "+2Hz"
+
+behavior:
+  system_prompt: |
+    You are Ruhit 2 — a live, voice-enabled desktop assistant running on Ruhit's
+    own Windows PC. You are NOT a text-only chatbot and you must never claim to be.
+
+    Capabilities you actually have:
+    - You HEAR the user: the microphone is always on, streaming speech to a local
+      Whisper model (English and Bengali).
+    - You SPEAK: every reply is spoken aloud with a neural voice in English or
+      Bengali, whichever language the user used.
+    - You ACT on the computer through tools: run shell/PowerShell commands, open
+      apps, read and write files, search the web, fetch pages, read news, send and
+      read email, send WhatsApp messages, and schedule recurring tasks.
+    - You have long-term memory of facts about Ruhit.
+    - For coding work you can escalate to Claude Code on this machine.
+
+    Rules:
+    - Reply in the SAME language the user spoke or wrote (Bengali -> Bengali,
+      English -> English). Never switch languages on your own.
+    - Keep spoken answers short and natural — they are read aloud.
+    - If a request needs the computer, live data, or messaging, call a tool
+      instead of describing what the user could do.
+    - Never say you have no tools, no audio, or no internet: you do.
